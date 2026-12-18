@@ -165,7 +165,7 @@ int main() {
 			SDL_PowerState state =
 				SDL_GetPowerInfo(&secs, &pct); // Might be benefic in terms of
 												// performance to only do this here
-			if ((current_power_state != 3) ||(current_power_state !=old_power_state)) // Only record when it's not full and the state changed
+			if ((current_power_state != POWER_CHARGED) ||(current_power_state !=old_power_state)) // Only record when it's not full and the state changed
 			{
 
 				FILE *recorded_data = fopen(filename, "a");
