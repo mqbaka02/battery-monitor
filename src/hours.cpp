@@ -60,16 +60,12 @@ int getPowerState()
     switch(state)
     {
         case SDL_POWERSTATE_ON_BATTERY:
-            return 1;
-            break;
+            return POWER_ON_BATTERY;
         case SDL_POWERSTATE_CHARGING:
-            return 2;
-            break;
+            return POWER_CHARGING;
         case SDL_POWERSTATE_CHARGED:
-            return 3;
-            break;
+            return POWER_CHARGED;
         default:
-            return 0;
-            break;
+            return POWER_UNKNOWN;
     }
 }
