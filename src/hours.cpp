@@ -19,18 +19,46 @@ int getRestSeconds(int seconds)
     return (seconds%3600) % 60;
 }
 
-std::string getRemaining(void) {
+BatterySnapshot getBatterySnapshot()
+{
+    BatterySnapshot snapshot{ -1, POWER_UNKNOWN, -1 };
+
     if (!SDL_Init(0)) {
         printf("SDL_Init Error: %s\n", SDL_GetError());
-        return "error";
+        return snapshot;
     }
 
-    int secs, pct;
+    int secs = -1;
+    int pct = -1;
     SDL_PowerState state = SDL_GetPowerInfo(&secs, &pct);
 
+    snapshot.percentage = pct;
+    snapshot.remainingSeconds = secs;
 
-    if (secs != -1) {
-        return("Time remaining: " + std::to_string(getHours(secs)) + " hours " + std::to_string(getMinutes(secs)) + " minutes " + std::to_string(getRestSeconds(secs)) + " seconds\n");
+    switch(state)
+    {
+        case SDL_POWERSTATE_ON_BATTERY:
+            snapshot.powerState = POWER_ON_BATTERY;
+            break;
+        case SDL_POWERSTATE_CHARGING:
+            snapshot.powerState = POWER_CHARGING;
+            break;
+        case SDL_POWERSTATE_CHARGED:
+            snapshot.powerState = POWER_CHARGED;
+            break;
+        default:
+            snapshot.powerState = POWER_UNKNOWN;
+            break;
+    }
+
+    return snapshot;
+}
+
+std::string getRemaining(void) {
+    const BatterySnapshot snapshot = getBatterySnapshot();
+
+    if (snapshot.remainingSeconds != -1) {
+        return("Time remaining: " + std::to_string(getHours(snapshot.remainingSeconds)) + " hours " + std::to_string(getMinutes(snapshot.remainingSeconds)) + " minutes " + std::to_string(getRestSeconds(snapshot.remainingSeconds)) + " seconds\n");
     } else {
         return("Time remaining: unknown\n");
     }
@@ -38,34 +66,10 @@ std::string getRemaining(void) {
 
 int getBatteryPercentage()
 {
-    if (!SDL_Init(0)) {
-        printf("SDL_Init Error: %s\n", SDL_GetError());
-        return -1;
-    }
-
-    int secs, pct;
-    SDL_PowerState state = SDL_GetPowerInfo(&secs, &pct);
-    return pct;
+    return getBatterySnapshot().percentage;
 }
 
 int getPowerState()
 {
-    if (!SDL_Init(0)) {
-        printf("SDL_Init Error: %s\n", SDL_GetError());
-        return -1;
-    }
-
-    int secs, pct;
-    SDL_PowerState state = SDL_GetPowerInfo(&secs, &pct);
-    switch(state)
-    {
-        case SDL_POWERSTATE_ON_BATTERY:
-            return POWER_ON_BATTERY;
-        case SDL_POWERSTATE_CHARGING:
-            return POWER_CHARGING;
-        case SDL_POWERSTATE_CHARGED:
-            return POWER_CHARGED;
-        default:
-            return POWER_UNKNOWN;
-    }
+    return getBatterySnapshot().powerState;
 }

@@ -58,6 +58,7 @@ class SingleInstantBatteryState {
 SingleInstantBatteryState* read_from_log_file(char *filename);
 std::vector<SingleInstantBatteryState> read_from_log_file_vector(char *filename);
 int getSecondsFromTimeStamp(Timestamp t);
+double getEpochFromTimeStamp(Timestamp t);
 PairDataWithCount getXYandCount(std::vector<SingleInstantBatteryState> s);
 
 PlotSeries getXY(const std::vector<SingleInstantBatteryState>& data);
