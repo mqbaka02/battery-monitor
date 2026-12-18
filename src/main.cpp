@@ -4,6 +4,7 @@
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlrenderer3.h>
 #include <implot.h>
+#include <atomic>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -260,28 +261,29 @@ namespace {
 
 } // namespace
 
-// This function will be triggered when the dialog closes
+// Filled in by the file dialog callback. The callback may run on another
+// thread, so the release store publishes the path to the main thread.
+static char g_selectedPath[4096] = "";
+static std::atomic<bool> g_dialogFinished{false};
+
+// This function is triggered when the dialog closes.
 static void SDLCALL MyFileDialogCallback(void* userdata, const char* const* filelist, int filter) {
+    (void)userdata;
+    (void)filter;
+
+    g_selectedPath[0] = '\0';
+
     if (!filelist) {
         // An error occurred (e.g., OS portal failure)
         SDL_Log("Dialog error: %s", SDL_GetError());
-        return;
-    }
-    
-    if (!*filelist) {
+    } else if (!*filelist) {
         // The filelist is empty, meaning the user canceled the dialog
         SDL_Log("User canceled the dialog.");
-        return;
+    } else {
+        std::snprintf(g_selectedPath, sizeof(g_selectedPath), "%s", *filelist);
     }
 
-    // Loop through the selected files (handles single or multiple selections)
-    while (*filelist) {
-        SDL_Log("Selected file path: %s", *filelist);
-        filelist++; // Move to the next string in the array
-    }
-
-    // 'filter' returns the index of the user's selected file extension filter (-1 if unsupported)
-    SDL_Log("Selected filter index: %d", filter); 
+    g_dialogFinished.store(true, std::memory_order_release);
 }
 
 static const SDL_DialogFileFilter filters[] = {
@@ -291,19 +293,6 @@ static const SDL_DialogFileFilter filters[] = {
 
 int main()
 {
-    // SDL_ShowOpenFileDialog
-    // (
-    //     MyFileDialogCallback,  // Your callback function
-    //     nullptr,               // Optional userdata pointer passed to the callback
-    //     NULL,          // Parent window making it modal (can be NULL)
-    //     filters,               // Array of file type filters
-    //     SDL_arraysize(filters),// Number of filters
-    //     nullptr,               // Default starting path (NULL opens OS default)
-    //     false                  // allow_many: set to true to allow multiple file selection
-    // );
-    std::vector<SingleInstantBatteryState> s= read_from_log_file_vector(const_cast<char*>("/home/mqbaka/21-10-2026.log"));
-    const PlotSeries plots= getXY(s);
-    const std::vector<Segment> segments= buildSegments(plots);
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -318,6 +307,39 @@ int main()
         SDL_Quit();
         return 1;
     }
+
+    // Ask the user to pick the log file. Pump events until the dialog
+    // callback has finished.
+    g_dialogFinished.store(false, std::memory_order_relaxed);
+    SDL_ShowOpenFileDialog
+    (
+        MyFileDialogCallback,
+        nullptr,
+        window,
+        filters,
+        SDL_arraysize(filters),
+        nullptr,
+        false
+    );
+
+    while (!g_dialogFinished.load(std::memory_order_acquire))
+    {
+        SDL_Event event;
+        if (SDL_WaitEventTimeout(&event, 100) && event.type == SDL_EVENT_QUIT)
+            break;
+    }
+
+    if (g_selectedPath[0] == '\0')
+    {
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 0;
+    }
+
+    std::vector<SingleInstantBatteryState> s= read_from_log_file_vector(g_selectedPath);
+    const PlotSeries plots= getXY(s);
+    const std::vector<Segment> segments= buildSegments(plots);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
