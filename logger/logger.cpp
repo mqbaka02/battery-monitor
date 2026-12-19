@@ -186,6 +186,7 @@ int main() {
 				// print on the command line for debugging
 				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
 				// format: percentage, state, remaining, hh, mm, ss, dd, MM, yy
+				// remaining is in seconds (SDL_GetPowerInfo), -1 when unknown
 			}
 
 			old_power_state = current.powerState;

@@ -9,7 +9,7 @@ struct BatteryStats
     std::size_t logCount = 0;                    // number of log files
     std::size_t recordCount = 0;                 // number of log rows read
     bool hasBatteryLife = false;
-    double averageBatteryLifeSeconds = 0.0;      // average remaining time while on battery
+    double averageBatteryLifeSeconds = 0.0;      // average valid remaining time while on battery
     double onBatterySeconds = 0.0;
     double pluggedSeconds = 0.0;
     bool hasStartTime = false;

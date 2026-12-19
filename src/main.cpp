@@ -17,6 +17,7 @@
 #include "data.h"
 #include "read_logs.h"
 #include "stats.h"
+#include "date_format.h"
 
 namespace {
 
@@ -268,6 +269,7 @@ namespace {
         std::string name;
         std::string path;
         long dateKey; // yyyymmdd, used to sort by day
+        std::string label; // date of the first record in a readable format
     };
 
     struct FileStamp
@@ -331,6 +333,26 @@ namespace {
         return true;
     }
 
+    std::string formatLogLabel(const std::string& path, long dateKey)
+    {
+        Timestamp timestamp{};
+        if (readFirstTimestamp(path.c_str(), timestamp))
+            return formatDateTimestamp(timestamp);
+
+        // Fallback: use the date from the file name at midnight.
+        const int day = static_cast<int>(dateKey % 100);
+        const int month = static_cast<int>((dateKey / 100) % 100);
+        const int year = static_cast<int>(dateKey / 10000);
+
+        std::tm time{};
+        time.tm_mday  = day;
+        time.tm_mon   = month - 1;
+        time.tm_year  = year - 1900;
+        time.tm_isdst = -1;
+        if (std::mktime(&time) == static_cast<std::time_t>(-1)) return path;
+        return formatDate(time);
+    }
+
     std::vector<LogFile> listLogs(const std::string& directory)
     {
         std::vector<LogFile> logs;
@@ -348,7 +370,8 @@ namespace {
             long key = 0;
             if (!parseLogName(name, key)) continue;
 
-            logs.push_back({ name, entry.path().string(), key });
+            const std::string path = entry.path().string();
+            logs.push_back({ name, path, key, formatLogLabel(path, key) });
         }
 
         std::sort
@@ -401,6 +424,21 @@ namespace {
         Uint32 lastLogCheck = 0;
     };
 
+    std::string labelForPath(const AppState& app, const std::string& path)
+    {
+        if (path == app.todayPath) return "Today";
+
+        for (const LogFile& log : app.allLogs)
+        {
+            if (log.path == path) return log.label;
+        }
+
+        const std::string name = std::filesystem::path(path).filename().string();
+        long key = 0;
+        parseLogName(name, key);
+        return formatLogLabel(path, key);
+    }
+
     void refreshLogs(AppState& app)
     {
         app.allLogs = listLogs(app.logDirectory);
@@ -429,9 +467,7 @@ namespace {
     void selectLog(AppState& app, const std::string& path)
     {
         app.selectedPath = path;
-        app.selectedLabel = path == app.todayPath
-            ? "Today"
-            : std::filesystem::path(path).filename().string();
+        app.selectedLabel = labelForPath(app, path);
         app.selectedStamp = getFileStamp(path);
         app.fitXAxis = true;
         if (app.selectedStamp.exists) loadLog(app, path);
@@ -479,7 +515,7 @@ namespace {
         ImGui::SetNextItemWidth(140.0f);
         if (ImGui::BeginCombo("##log_select", app.selectedLabel.c_str()))
         {
-            refreshLogs(app);
+            if (ImGui::IsWindowAppearing()) refreshLogs(app);
 
             if (ImGui::Selectable("Today", app.selectedPath == app.todayPath))
                 selectLog(app, app.todayPath);
@@ -487,7 +523,7 @@ namespace {
             for (const LogFile& log : app.recentLogs)
             {
                 const bool selected = app.selectedPath == log.path;
-                if (ImGui::Selectable(log.name.c_str(), selected))
+                if (ImGui::Selectable(log.label.c_str(), selected))
                     selectLog(app, log.path);
             }
 
@@ -537,17 +573,6 @@ namespace {
         return text;
     }
 
-    std::string formatStartTime(double epochSeconds)
-    {
-        const std::time_t time = static_cast<std::time_t>(epochSeconds);
-        const std::tm* t = std::localtime(&time);
-        if (!t) return "Unknown";
-
-        char text[64];
-        std::strftime(text, sizeof(text), "%d-%m-%Y %H:%M", t);
-        return text;
-    }
-
     /* Submit this after the plot so the window stays on top of it. */
     void statsSection(AppState& app)
     {
@@ -579,7 +604,7 @@ namespace {
             if (app.stats.hasStartTime)
                 ImGui::Text(
                     "Recording started: %s",
-                    formatStartTime(app.stats.startTime).c_str()
+                    formatDateEpoch(app.stats.startTime).c_str()
                 );
             else
                 ImGui::TextUnformatted("Recording started: N/A");
@@ -619,7 +644,7 @@ namespace {
                 for (const LogFile& log : app.allLogs)
                 {
                     const bool selected = app.selectedPath == log.path;
-                    if (ImGui::Selectable(log.name.c_str(), selected))
+                    if (ImGui::Selectable(log.label.c_str(), selected))
                     {
                         selectLog(app, log.path);
                         app.showAllLogs = false;

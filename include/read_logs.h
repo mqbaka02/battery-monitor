@@ -32,7 +32,7 @@ class SingleInstantBatteryState {
     private:
     int batteryStatus;
     int powerStatus; //charging, discharging, fully charged
-    int remainingTime; //In seconds?
+    int remainingTime; // In seconds (SDL_GetPowerInfo), -1 when unknown
     Timestamp timestamp;
 
 
@@ -58,6 +58,7 @@ class SingleInstantBatteryState {
 /* Not implemented yet. Returns nullptr; use read_from_log_file_vector(). */
 SingleInstantBatteryState* read_from_log_file(char *filename);
 std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char *filename);
+bool readFirstTimestamp(const char *filename, Timestamp& timestamp);
 int getSecondsFromTimeStamp(Timestamp t);
 double getEpochFromTimeStamp(Timestamp t);
 PairDataWithCount getXYandCount(std::vector<SingleInstantBatteryState> s);

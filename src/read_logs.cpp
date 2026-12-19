@@ -123,6 +123,39 @@ std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char* fil
     return the_data;
 }
 
+bool readFirstTimestamp(const char* filename, Timestamp& timestamp)
+{
+    std::ifstream file(filename);
+    if (!file.is_open()) return false;
+
+    std::string line;
+    while (std::getline(file, line))
+    {
+        if (line.empty()) continue;
+
+        int batteryStatus, powerStatus, remainingTime;
+        int hours, minutes, seconds, day, month, year;
+        char comma;
+
+        std::istringstream stream(line);
+        if (!(stream >> batteryStatus >> comma
+                     >> powerStatus >> comma
+                     >> remainingTime >> comma
+                     >> hours >> comma
+                     >> minutes >> comma
+                     >> seconds >> comma
+                     >> day >> comma
+                     >> month >> comma
+                     >> year))
+            return false;
+
+        timestamp = { hours, minutes, seconds, day, month, year };
+        return true;
+    }
+
+    return false;
+}
+
 int getSecondsFromTimeStamp(Timestamp t)
 {
     return t.seconds + t.minutes * 60 + t.hours * 3600;

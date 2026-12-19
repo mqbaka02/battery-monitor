@@ -2,6 +2,22 @@
 #include "hours.h"
 #include "read_logs.h"
 
+namespace {
+
+    // The logger writes the value from SDL_GetPowerInfo() as the remaining
+    // time, in seconds (-1 when the value is unknown). Ignore unknown values
+    // and values that are too large to be a real battery life estimate.
+    constexpr int MAX_VALID_REMAINING_SECONDS = 24 * 60 * 60; // 24 hours
+
+    bool isValidRemainingTime(int power, int remaining)
+    {
+        return power == POWER_ON_BATTERY &&
+               remaining > 0 &&
+               remaining <= MAX_VALID_REMAINING_SECONDS;
+    }
+
+} // namespace
+
 BatteryStats computeStats(const std::vector<std::string>& logPaths)
 {
     BatteryStats stats;
@@ -30,7 +46,7 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
 
             const int power = row.getPowerStatus();
             const int remaining = row.getRemainingTime();
-            if (power == POWER_ON_BATTERY && remaining > 0)
+            if (isValidRemainingTime(power, remaining))
             {
                 remainingSum += remaining;
                 remainingCount++;
