@@ -55,8 +55,9 @@ class SingleInstantBatteryState {
     ~SingleInstantBatteryState();
 };
 
+/* Not implemented yet. Returns nullptr; use read_from_log_file_vector(). */
 SingleInstantBatteryState* read_from_log_file(char *filename);
-std::vector<SingleInstantBatteryState> read_from_log_file_vector(char *filename);
+std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char *filename);
 int getSecondsFromTimeStamp(Timestamp t);
 double getEpochFromTimeStamp(Timestamp t);
 PairDataWithCount getXYandCount(std::vector<SingleInstantBatteryState> s);

@@ -1,13 +1,18 @@
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_dialog.h>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlrenderer3.h>
 #include <implot.h>
-#include <atomic>
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <string>
+#include <vector>
+#include <pwd.h>
+#include <unistd.h>
 #include "hours.h"
 #include "data.h"
 #include "read_logs.h"
@@ -259,37 +264,126 @@ namespace {
             );
     }
 
-} // namespace
+    struct LogFile
+    {
+        std::string name;
+        std::string path;
+        long dateKey; // yyyymmdd, used to sort by day
+    };
 
-// Filled in by the file dialog callback. The callback may run on another
-// thread, so the release store publishes the path to the main thread.
-static char g_selectedPath[4096] = "";
-static std::atomic<bool> g_dialogFinished{false};
+    struct FileStamp
+    {
+        bool exists = false;
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type modified{};
 
-// This function is triggered when the dialog closes.
-static void SDLCALL MyFileDialogCallback(void* userdata, const char* const* filelist, int filter) {
-    (void)userdata;
-    (void)filter;
+        bool operator==(const FileStamp& other) const
+        {
+            return exists == other.exists &&
+                   size == other.size &&
+                   modified == other.modified;
+        }
+    };
 
-    g_selectedPath[0] = '\0';
-
-    if (!filelist) {
-        // An error occurred (e.g., OS portal failure)
-        SDL_Log("Dialog error: %s", SDL_GetError());
-    } else if (!*filelist) {
-        // The filelist is empty, meaning the user canceled the dialog
-        SDL_Log("User canceled the dialog.");
-    } else {
-        std::snprintf(g_selectedPath, sizeof(g_selectedPath), "%s", *filelist);
+    /* The logger saves files as <day>-<month>-<year>.log in this folder. */
+    std::string getLogDirectory()
+    {
+        const char* home = std::getenv("HOME");
+        if (!home || home[0] == '\0')
+        {
+            struct passwd* pw = getpwuid(getuid());
+            if (pw && pw->pw_dir) home = pw->pw_dir;
+        }
+        if (!home || home[0] == '\0') return "";
+        return std::string(home) + "/battery-monitor-logs";
     }
 
-    g_dialogFinished.store(true, std::memory_order_release);
-}
+    std::string getTodayLogName()
+    {
+        const std::time_t now = std::time(nullptr);
+        const std::tm* t = std::localtime(&now);
+        if (!t) return "";
 
-static const SDL_DialogFileFilter filters[] = {
-    { "Log Files", "log" },
-    { "All Files", "*" }
-};
+        char name[64];
+        std::snprintf
+        (
+            name, sizeof(name), "%d-%d-%d.log",
+            t->tm_mday, t->tm_mon + 1, t->tm_year + 1900
+        );
+        return name;
+    }
+
+    bool parseLogName(const std::string& name, long& dateKey)
+    {
+        const std::string ext = ".log";
+        if (name.size() <= ext.size() ||
+            name.compare(name.size() - ext.size(), ext.size(), ext) != 0)
+            return false;
+
+        const std::string stem = name.substr(0, name.size() - ext.size());
+        int day = 0, month = 0, year = 0, used = 0;
+        if (std::sscanf(stem.c_str(), "%d-%d-%d%n", &day, &month, &year, &used) != 3)
+            return false;
+        if (used != static_cast<int>(stem.size())) return false;
+        if (day < 1 || day > 31 || month < 1 || month > 12 || year < 1970)
+            return false;
+
+        dateKey = static_cast<long>(year) * 10000 + month * 100 + day;
+        return true;
+    }
+
+    std::vector<LogFile> listLogs(const std::string& directory)
+    {
+        std::vector<LogFile> logs;
+        if (directory.empty()) return logs;
+
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(directory, ec))
+        {
+            if (ec) break;
+
+            std::error_code typeEc;
+            if (!entry.is_regular_file(typeEc) || typeEc) continue;
+
+            const std::string name = entry.path().filename().string();
+            long key = 0;
+            if (!parseLogName(name, key)) continue;
+
+            logs.push_back({ name, entry.path().string(), key });
+        }
+
+        std::sort
+        (
+            logs.begin(), logs.end(),
+            [](const LogFile& a, const LogFile& b)
+            {
+                if (a.dateKey != b.dateKey) return a.dateKey > b.dateKey;
+                return a.name < b.name;
+            }
+        );
+        return logs;
+    }
+
+    FileStamp getFileStamp(const std::string& path)
+    {
+        FileStamp stamp;
+        if (path.empty()) return stamp;
+
+        std::error_code ec;
+        if (!std::filesystem::exists(path, ec) || ec) return stamp;
+
+        stamp.exists = true;
+        stamp.size = std::filesystem::file_size(path, ec);
+        if (ec)
+        {
+            stamp.size = 0;
+            ec.clear();
+        }
+        stamp.modified = std::filesystem::last_write_time(path, ec);
+        return stamp;
+    }
+
+} // namespace
 
 int main()
 {
@@ -308,38 +402,59 @@ int main()
         return 1;
     }
 
-    // Ask the user to pick the log file. Pump events until the dialog
-    // callback has finished.
-    g_dialogFinished.store(false, std::memory_order_relaxed);
-    SDL_ShowOpenFileDialog
-    (
-        MyFileDialogCallback,
-        nullptr,
-        window,
-        filters,
-        SDL_arraysize(filters),
-        nullptr,
-        false
-    );
+    const std::string logDirectory = getLogDirectory();
+    const std::string todayName = getTodayLogName();
+    const std::string todayPath =
+        logDirectory.empty() || todayName.empty() ? "" : logDirectory + "/" + todayName;
 
-    while (!g_dialogFinished.load(std::memory_order_acquire))
+    long todayKey = 0;
+    parseLogName(todayName, todayKey);
+
+    std::vector<LogFile> allLogs;
+    std::vector<LogFile> recentLogs; // up to three logs before today
+    const auto refreshLogs = [&]()
     {
-        SDL_Event event;
-        if (SDL_WaitEventTimeout(&event, 100) && event.type == SDL_EVENT_QUIT)
-            break;
-    }
+        allLogs = listLogs(logDirectory);
+        recentLogs.clear();
+        for (const LogFile& log : allLogs)
+        {
+            if (log.dateKey < todayKey && recentLogs.size() < 3)
+                recentLogs.push_back(log);
+        }
+    };
+    refreshLogs();
 
-    if (g_selectedPath[0] == '\0')
+    PlotSeries plots;
+    std::vector<Segment> segments;
+    const auto loadLog = [&](const std::string& path)
     {
-        SDL_DestroyRenderer(renderer);
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 0;
-    }
+        std::vector<SingleInstantBatteryState> s = read_from_log_file_vector(path.c_str());
+        plots = getXY(s);
+        segments = buildSegments(plots);
+    };
 
-    std::vector<SingleInstantBatteryState> s= read_from_log_file_vector(g_selectedPath);
-    const PlotSeries plots= getXY(s);
-    const std::vector<Segment> segments= buildSegments(plots);
+    std::string selectedPath = todayPath;
+    std::string selectedLabel = "Today";
+    FileStamp selectedStamp = getFileStamp(selectedPath);
+    if (selectedStamp.exists) loadLog(selectedPath);
+
+    const auto selectLog = [&](const std::string& path)
+    {
+        selectedPath = path;
+        selectedLabel = path == todayPath
+            ? "Today"
+            : std::filesystem::path(path).filename().string();
+        selectedStamp = getFileStamp(path);
+        if (selectedStamp.exists) loadLog(path);
+        else
+        {
+            plots = PlotSeries{};
+            segments.clear();
+        }
+    };
+
+    bool showAllLogs = false;
+    Uint32 lastLogCheck = SDL_GetTicks();
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -364,6 +479,25 @@ int main()
 
         const BatteryInfo battery = readBattery();
 
+        // Reload today's log when the logger adds new rows.
+        const Uint32 nowTicks = SDL_GetTicks();
+        if (!todayPath.empty() && selectedPath == todayPath &&
+            nowTicks - lastLogCheck >= 1000)
+        {
+            lastLogCheck = nowTicks;
+            const FileStamp stamp = getFileStamp(selectedPath);
+            if (!(stamp == selectedStamp))
+            {
+                selectedStamp = stamp;
+                if (stamp.exists) loadLog(selectedPath);
+                else
+                {
+                    plots = PlotSeries{};
+                    segments.clear();
+                }
+            }
+        }
+
         beginPanel
         (
             "Battery",
@@ -371,6 +505,34 @@ int main()
             BATTERY_PANEL_SIZE
         );
         batterySection(battery);
+
+        // Day selector at the top right of the battery panel.
+        ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_SIZE.x - 152.0f, 8.0f));
+        ImGui::SetNextItemWidth(140.0f);
+        if (ImGui::BeginCombo("##log_select", selectedLabel.c_str()))
+        {
+            refreshLogs();
+
+            if (ImGui::Selectable("Today", selectedPath == todayPath))
+                selectLog(todayPath);
+
+            for (const LogFile& log : recentLogs)
+            {
+                const bool selected = selectedPath == log.path;
+                if (ImGui::Selectable(log.name.c_str(), selected))
+                    selectLog(log.path);
+            }
+
+            ImGui::Separator();
+
+            if (ImGui::Selectable("More records"))
+            {
+                showAllLogs = true;
+                refreshLogs();
+            }
+
+            ImGui::EndCombo();
+        }
         ImGui::End();
 
         // Remove the default padding for the next window 
@@ -386,6 +548,32 @@ int main()
         ImGui::PopStyleVar();
         plotSection_(plots, segments);
         ImGui::End();
+
+        // Submit this after the plot so the list stays on top of it.
+        if (showAllLogs)
+        {
+            ImGui::SetNextWindowSize(ImVec2(280, 340), ImGuiCond_FirstUseEver);
+            if (ImGui::Begin("More records", &showAllLogs))
+            {
+                if (allLogs.empty())
+                {
+                    ImGui::TextUnformatted("No log files found.");
+                }
+                else
+                {
+                    for (const LogFile& log : allLogs)
+                    {
+                        const bool selected = selectedPath == log.path;
+                        if (ImGui::Selectable(log.name.c_str(), selected))
+                        {
+                            selectLog(log.path);
+                            showAllLogs = false;
+                        }
+                    }
+                }
+            }
+            ImGui::End();
+        }
 
         renderFrame(renderer);
         logBattery(logFile, ++frameCount, battery);

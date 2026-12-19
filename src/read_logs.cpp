@@ -70,7 +70,7 @@ SingleInstantBatteryState* read_from_log_file(char *filename){
 }
 
 
-std::vector<SingleInstantBatteryState> read_from_log_file_vector(char* filename)
+std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char* filename)
 {
     std::vector<SingleInstantBatteryState> the_data;
 
@@ -106,10 +106,6 @@ std::vector<SingleInstantBatteryState> read_from_log_file_vector(char* filename)
             std::cerr << "Warning: Invalid line: " << line << '\n';
             continue;
         }
-
-        Timestamp timestamp{
-            hours, minutes, seconds, day, month, year
-        };
 
         the_data.emplace_back(
             batteryStatus,
