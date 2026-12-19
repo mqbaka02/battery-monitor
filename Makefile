@@ -15,6 +15,12 @@ IMGUI_BACKENDS_DIR := $(IMGUI_PREFIX)/res/bindings
 TARGET := exec/battery-monitor
 BUILD_DIR := build
 
+PREFIX ?= /usr/local/bin
+SERVICE_PATH ?= /etc/systemd/system
+CURRENT_DIR ?= $(CURDIR)
+CURRENT_USER ?= $(shell id -un)
+LOG_DIR ?= $(HOME)/battery-monitor-logs
+
 APP_SOURCES := $(wildcard src/*.cpp)
 APP_OBJECTS := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(APP_SOURCES))
 
@@ -64,7 +70,10 @@ $(LOGGER): $(LOGGER_OBJ)
 	$(CXX) -o $@ $(LOGGER_OBJ) $(LDFLAGS)
 
 
-install_logger: $(LOGGER)
+install_logger: $(LOGGER) uninstall_logger
+	@echo "Creating log directory..."
+	mkdir -p "$(LOG_DIR)"
+
 	@echo "Installing executable..."
 	sudo cp $(LOGGER) $(PREFIX)/battery_status_logger_
 	sudo chmod +x $(PREFIX)/battery_status_logger_
@@ -99,7 +108,7 @@ uninstall_logger:
 	@echo "Uninstallation complete."
 
 
-.PHONY: logger_status
+.PHONY: logger install_logger uninstall_logger logger_status
 # Check the status of the logger in the system
 logger_status:
 	@if ! systemctl cat battery_status_logger.service >/dev/null 2>&1; then \

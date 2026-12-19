@@ -163,25 +163,16 @@ namespace {
         }
     }
 
-    void DateFormatter(double value, char* buff, int size, void* user_data) {
-        // ImPlot time represents UNIX timestamp in seconds (with double precision)
-        time_t raw_time = static_cast<time_t>(value);
-        struct tm* timeinfo = std::localtime(&raw_time); // or std::gmtime for UTC
-        if (timeinfo) {
-            std::strftime(buff, size, "%d-%m-%Y", timeinfo);
-        } else {
-            snprintf(buff, size, "");
-        }
-    }
-
-    void plotSection_(const PlotSeries& series, const std::vector<Segment>& segments)
+    void plotSection_(const PlotSeries& series, const std::vector<Segment>& segments, bool& fitXAxis)
     {
         if (!ImPlot::BeginPlot("Battery usage")) return;
 
+        // Log rows store local wall-clock time. getEpochFromTimeStamp() converts
+        // them with mktime(), so ImPlot must format axis labels in local time.
         ImPlotStyle& style = ImPlot::GetStyle();
         style.Use24HourClock = true;   // 13:45 instead of 1:45pm
         style.UseISO8601     = true;  // true gives 2026-01-29 instead of 01/29/2026
-        style.UseLocalTime   = false;  // keep false: we built timestamps with timegm (UTC)
+        style.UseLocalTime   = true;  // axis labels use the same local time as the log
 
         ImPlot::SetupAxis(ImAxis_X1);
         ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Time);
@@ -190,8 +181,15 @@ namespace {
         const int n = (int)series.x.size();
         if (n > 0)
         {
-            ImPlot::SetupAxisLimits(ImAxis_X1, series.x.front(), series.x.back(), ImPlotCond_Once);
+            // Refit when another log is selected; otherwise keep the user's view.
+            ImPlot::SetupAxisLimits(
+                ImAxis_X1,
+                series.x.front(),
+                series.x.back(),
+                fitXAxis ? ImPlotCond_Always : ImPlotCond_Once
+            );
             ImPlot::SetupAxisLimitsConstraints(ImAxis_Y1, 0, 100);
+            fitXAxis = false;
         }
 
         // Shaded areas first, so the line is drawn on top
@@ -435,6 +433,7 @@ int main()
 
     std::string selectedPath = todayPath;
     std::string selectedLabel = "Today";
+    bool fitXAxis = true;
     FileStamp selectedStamp = getFileStamp(selectedPath);
     if (selectedStamp.exists) loadLog(selectedPath);
 
@@ -445,6 +444,7 @@ int main()
             ? "Today"
             : std::filesystem::path(path).filename().string();
         selectedStamp = getFileStamp(path);
+        fitXAxis = true;
         if (selectedStamp.exists) loadLog(path);
         else
         {
@@ -494,6 +494,7 @@ int main()
                 {
                     plots = PlotSeries{};
                     segments.clear();
+                    fitXAxis = true;
                 }
             }
         }
@@ -546,7 +547,7 @@ int main()
         );
         // The next line is needed whenever we use PushStyleVar
         ImGui::PopStyleVar();
-        plotSection_(plots, segments);
+        plotSection_(plots, segments, fitXAxis);
         ImGui::End();
 
         // Submit this after the plot so the list stays on top of it.

@@ -157,7 +157,8 @@ double getEpochFromTimeStamp(Timestamp t)
     tm.tm_mday = t.day;
     tm.tm_mon  = t.month - 1;     // tm_mon is 0-11
     tm.tm_year = t.year - 1900;   // tm_year is years since 1900
-    return (double)timegm(&tm);   // treat the log's wall-clock time as UTC
+    tm.tm_isdst = -1;             // let mktime detect daylight saving time
+    return (double)std::mktime(&tm); // log rows store local wall-clock time
 }
 
 PlotSeries getXY(const std::vector<SingleInstantBatteryState>& data)
