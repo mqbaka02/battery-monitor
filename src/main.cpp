@@ -381,162 +381,128 @@ namespace {
         return stamp;
     }
 
-} // namespace
-
-int main()
-{
-    if (!SDL_Init(SDL_INIT_VIDEO))
+    struct AppState
     {
-        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
-    }
-
-    SDL_Window*   window   = SDL_CreateWindow("SDL3 + ImGui", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
-    SDL_Renderer* renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
-    if (!renderer)
-    {
-        fprintf(stderr, "Window/renderer creation failed: %s\n", SDL_GetError());
-        SDL_Quit();
-        return 1;
-    }
-
-    const std::string logDirectory = getLogDirectory();
-    const std::string todayName = getTodayLogName();
-    const std::string todayPath =
-        logDirectory.empty() || todayName.empty() ? "" : logDirectory + "/" + todayName;
-
-    long todayKey = 0;
-    parseLogName(todayName, todayKey);
-
-    std::vector<LogFile> allLogs;
-    std::vector<LogFile> recentLogs; // up to three logs before today
-    const auto refreshLogs = [&]()
-    {
-        allLogs = listLogs(logDirectory);
-        recentLogs.clear();
-        for (const LogFile& log : allLogs)
-        {
-            if (log.dateKey < todayKey && recentLogs.size() < 3)
-                recentLogs.push_back(log);
-        }
+        std::string logDirectory;
+        std::string todayPath;
+        long todayKey = 0;
+        std::vector<LogFile> allLogs;
+        std::vector<LogFile> recentLogs; // up to three logs before today
+        PlotSeries plots;
+        std::vector<Segment> segments;
+        std::string selectedPath;
+        std::string selectedLabel;
+        FileStamp selectedStamp;
+        bool fitXAxis = true;
+        bool showAllLogs = false;
+        Uint32 lastLogCheck = 0;
     };
-    refreshLogs();
 
-    PlotSeries plots;
-    std::vector<Segment> segments;
-    const auto loadLog = [&](const std::string& path)
+    void refreshLogs(AppState& app)
+    {
+        app.allLogs = listLogs(app.logDirectory);
+        app.recentLogs.clear();
+        for (const LogFile& log : app.allLogs)
+        {
+            if (log.dateKey < app.todayKey && app.recentLogs.size() < 3)
+                app.recentLogs.push_back(log);
+        }
+    }
+
+    void loadLog(AppState& app, const std::string& path)
     {
         std::vector<SingleInstantBatteryState> s = read_from_log_file_vector(path.c_str());
-        plots = getXY(s);
-        segments = buildSegments(plots);
-    };
+        app.plots = getXY(s);
+        app.segments = buildSegments(app.plots);
+    }
 
-    std::string selectedPath = todayPath;
-    std::string selectedLabel = "Today";
-    bool fitXAxis = true;
-    FileStamp selectedStamp = getFileStamp(selectedPath);
-    if (selectedStamp.exists) loadLog(selectedPath);
-
-    const auto selectLog = [&](const std::string& path)
+    void clearLog(AppState& app)
     {
-        selectedPath = path;
-        selectedLabel = path == todayPath
+        app.plots = PlotSeries{};
+        app.segments.clear();
+        app.fitXAxis = true;
+    }
+
+    void selectLog(AppState& app, const std::string& path)
+    {
+        app.selectedPath = path;
+        app.selectedLabel = path == app.todayPath
             ? "Today"
             : std::filesystem::path(path).filename().string();
-        selectedStamp = getFileStamp(path);
-        fitXAxis = true;
-        if (selectedStamp.exists) loadLog(path);
-        else
-        {
-            plots = PlotSeries{};
-            segments.clear();
-        }
-    };
+        app.selectedStamp = getFileStamp(path);
+        app.fitXAxis = true;
+        if (app.selectedStamp.exists) loadLog(app, path);
+        else clearLog(app);
+    }
 
-    bool showAllLogs = false;
-    Uint32 lastLogCheck = SDL_GetTicks();
-
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImPlot::CreateContext();
-    ImGui::StyleColorsDark();
-    ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
-    ImGui_ImplSDLRenderer3_Init(renderer);
-
-    FILE* logFile = fopen("temp_logs/log.txt", "a");
-
-    if (!logFile) fprintf(stderr, "Warning: could not open log.txt, logging disabled\n");
-
-    // Path is relative to the working directory (see data.h)
-    const PairData data = read_pairs("temp_logs/data.txt");
-
-    const ImGuiIO& io = ImGui::GetIO();
-    int frameCount = 0;
-
-    while (pumpEvents())
+    void initLogState(AppState& app)
     {
-        beginImGuiFrame();
+        app.logDirectory = getLogDirectory();
+        const std::string todayName = getTodayLogName();
+        app.todayPath =
+            app.logDirectory.empty() || todayName.empty() ? "" : app.logDirectory + "/" + todayName;
+        parseLogName(todayName, app.todayKey);
+        refreshLogs(app);
 
-        const BatteryInfo battery = readBattery();
+        app.selectedPath = app.todayPath;
+        app.selectedLabel = "Today";
+        app.fitXAxis = true;
+        app.selectedStamp = getFileStamp(app.selectedPath);
+        if (app.selectedStamp.exists) loadLog(app, app.selectedPath);
+        app.lastLogCheck = SDL_GetTicks();
+    }
 
-        // Reload today's log when the logger adds new rows.
+    /* Reload today's log when the logger adds new rows. */
+    void refreshTodayLog(AppState& app)
+    {
+        if (app.todayPath.empty() || app.selectedPath != app.todayPath) return;
+
         const Uint32 nowTicks = SDL_GetTicks();
-        if (!todayPath.empty() && selectedPath == todayPath &&
-            nowTicks - lastLogCheck >= 1000)
-        {
-            lastLogCheck = nowTicks;
-            const FileStamp stamp = getFileStamp(selectedPath);
-            if (!(stamp == selectedStamp))
-            {
-                selectedStamp = stamp;
-                if (stamp.exists) loadLog(selectedPath);
-                else
-                {
-                    plots = PlotSeries{};
-                    segments.clear();
-                    fitXAxis = true;
-                }
-            }
-        }
+        if (nowTicks - app.lastLogCheck < 1000) return;
 
-        beginPanel
-        (
-            "Battery",
-            BATTERY_PANEL_POS,
-            BATTERY_PANEL_SIZE
-        );
-        batterySection(battery);
+        app.lastLogCheck = nowTicks;
+        const FileStamp stamp = getFileStamp(app.selectedPath);
+        if (stamp == app.selectedStamp) return;
 
-        // Day selector at the top right of the battery panel.
+        app.selectedStamp = stamp;
+        if (stamp.exists) loadLog(app, app.selectedPath);
+        else clearLog(app);
+    }
+
+    /* Day selector at the top right of the battery panel. */
+    void daySelectorSection(AppState& app)
+    {
         ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_SIZE.x - 152.0f, 8.0f));
         ImGui::SetNextItemWidth(140.0f);
-        if (ImGui::BeginCombo("##log_select", selectedLabel.c_str()))
+        if (ImGui::BeginCombo("##log_select", app.selectedLabel.c_str()))
         {
-            refreshLogs();
+            refreshLogs(app);
 
-            if (ImGui::Selectable("Today", selectedPath == todayPath))
-                selectLog(todayPath);
+            if (ImGui::Selectable("Today", app.selectedPath == app.todayPath))
+                selectLog(app, app.todayPath);
 
-            for (const LogFile& log : recentLogs)
+            for (const LogFile& log : app.recentLogs)
             {
-                const bool selected = selectedPath == log.path;
+                const bool selected = app.selectedPath == log.path;
                 if (ImGui::Selectable(log.name.c_str(), selected))
-                    selectLog(log.path);
+                    selectLog(app, log.path);
             }
 
             ImGui::Separator();
 
             if (ImGui::Selectable("More records"))
             {
-                showAllLogs = true;
-                refreshLogs();
+                app.showAllLogs = true;
+                refreshLogs(app);
             }
 
             ImGui::EndCombo();
         }
-        ImGui::End();
+    }
 
-        // Remove the default padding for the next window 
+    void plotPanelSection(AppState& app, const ImGuiIO& io)
+    {
+        // Remove the default padding for the next window
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 
         beginPanel
@@ -547,47 +513,140 @@ int main()
         );
         // The next line is needed whenever we use PushStyleVar
         ImGui::PopStyleVar();
-        plotSection_(plots, segments, fitXAxis);
+        plotSection_(app.plots, app.segments, app.fitXAxis);
         ImGui::End();
+    }
 
-        // Submit this after the plot so the list stays on top of it.
-        if (showAllLogs)
+    /* Submit this after the plot so the list stays on top of it. */
+    void moreRecordsSection(AppState& app)
+    {
+        ImGui::SetNextWindowSize(ImVec2(280, 340), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("More records", &app.showAllLogs))
         {
-            ImGui::SetNextWindowSize(ImVec2(280, 340), ImGuiCond_FirstUseEver);
-            if (ImGui::Begin("More records", &showAllLogs))
+            if (app.allLogs.empty())
             {
-                if (allLogs.empty())
+                ImGui::TextUnformatted("No log files found.");
+            }
+            else
+            {
+                for (const LogFile& log : app.allLogs)
                 {
-                    ImGui::TextUnformatted("No log files found.");
-                }
-                else
-                {
-                    for (const LogFile& log : allLogs)
+                    const bool selected = app.selectedPath == log.path;
+                    if (ImGui::Selectable(log.name.c_str(), selected))
                     {
-                        const bool selected = selectedPath == log.path;
-                        if (ImGui::Selectable(log.name.c_str(), selected))
-                        {
-                            selectLog(log.path);
-                            showAllLogs = false;
-                        }
+                        selectLog(app, log.path);
+                        app.showAllLogs = false;
                     }
                 }
             }
-            ImGui::End();
+        }
+        ImGui::End();
+    }
+
+    bool initWindow(SDL_Window*& window, SDL_Renderer*& renderer)
+    {
+        if (!SDL_Init(SDL_INIT_VIDEO))
+        {
+            fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+            return false;
         }
 
-        renderFrame(renderer);
-        logBattery(logFile, ++frameCount, battery);
+        window = SDL_CreateWindow("SDL3 + ImGui", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
+        renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
+        if (!renderer)
+        {
+            fprintf(stderr, "Window/renderer creation failed: %s\n", SDL_GetError());
+            SDL_Quit();
+            return false;
+        }
+        return true;
     }
+
+    void shutdownWindow(SDL_Window* window, SDL_Renderer* renderer)
+    {
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+    }
+
+    void initImGui(SDL_Window* window, SDL_Renderer* renderer)
+    {
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        ImPlot::CreateContext();
+        ImGui::StyleColorsDark();
+        ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+        ImGui_ImplSDLRenderer3_Init(renderer);
+    }
+
+    void shutdownImGui()
+    {
+        ImGui_ImplSDLRenderer3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImPlot::DestroyContext();
+        ImGui::DestroyContext();
+    }
+
+    FILE* openFrameLog()
+    {
+        FILE* logFile = fopen("temp_logs/log.txt", "a");
+        if (!logFile) fprintf(stderr, "Warning: could not open log.txt, logging disabled\n");
+        return logFile;
+    }
+
+    void runApp(AppState& app, SDL_Renderer* renderer, FILE* logFile)
+    {
+        const ImGuiIO& io = ImGui::GetIO();
+        int frameCount = 0;
+
+        while (pumpEvents())
+        {
+            beginImGuiFrame();
+
+            const BatteryInfo battery = readBattery();
+            refreshTodayLog(app);
+
+            beginPanel
+            (
+                "Battery",
+                BATTERY_PANEL_POS,
+                BATTERY_PANEL_SIZE
+            );
+            batterySection(battery);
+            daySelectorSection(app);
+            ImGui::End();
+
+            plotPanelSection(app, io);
+
+            if (app.showAllLogs) moreRecordsSection(app);
+
+            renderFrame(renderer);
+            logBattery(logFile, ++frameCount, battery);
+        }
+    }
+
+} // namespace
+
+int main()
+{
+    SDL_Window*   window   = nullptr;
+    SDL_Renderer* renderer = nullptr;
+    if (!initWindow(window, renderer)) return 1;
+
+    AppState app;
+    initLogState(app);
+    initImGui(window, renderer);
+
+    FILE* logFile = openFrameLog();
+
+    // Path is relative to the working directory (see data.h)
+    const PairData data = read_pairs("temp_logs/data.txt");
+
+    runApp(app, renderer, logFile);
 
     if (logFile) fclose(logFile);
 
-    ImGui_ImplSDLRenderer3_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
-    ImPlot::DestroyContext();
-    ImGui::DestroyContext();
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
+    shutdownImGui();
+    shutdownWindow(window, renderer);
     return 0;
 }
