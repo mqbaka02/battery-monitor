@@ -11,11 +11,21 @@ enum PowerState
     POWER_CHARGED    = 3
 };
 
+/* One battery read. A single SDL_GetPowerInfo() call fills all fields. */
+struct BatterySnapshot
+{
+    int percentage;        // -1 when unknown
+    int powerState;        // PowerState value
+    int remainingSeconds;  // -1 when unknown
+};
+
 int getHours(int seconds);
 
 int getMinutes(int seconds);
 
 int getRestSeconds(int seconds);
+
+BatterySnapshot getBatterySnapshot();
 
 std::string getRemaining(void);
 int getBatteryPercentage();

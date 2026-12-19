@@ -120,24 +120,24 @@ int main() {
     Uint32 last_time = SDL_GetTicks();
     const Uint32 delay_interval = PRINT_EVERY_;
 
-    int secs, pct;
-    int old_power_state = getPowerState();
-
-
-
     FILE *recorded_data = fopen(filename, "a");
     if (recorded_data == NULL)
 	{
         if (debug) printf("Can't open file in append mode");
         return -1;
     }
+
+	// Read the battery once, then write the same values to the log.
+	const BatterySnapshot first = getBatterySnapshot();
+	int old_power_state = first.powerState;
+
 	// print once at start
-	fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d\n", getBatteryPercentage(), getPowerState(), secs, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
+	fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
 
 	fflush(recorded_data);
 	fclose(recorded_data);
 
-	if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d\n", getBatteryPercentage(), getPowerState(), secs, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
+	if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
 
 	while (running)
 	{
@@ -151,23 +151,22 @@ int main() {
 
 		Uint32 current_time = SDL_GetTicks();
 
-		int current_power_state = getPowerState();
-		if ((current_time - last_time > delay_interval) ||(old_power_state !=current_power_state)) // Only do this when the elapsed time is greater than delay_interval or the power state changes
+		// Read the battery once per check, so all logged values come from
+		// the same SDL_GetPowerInfo() call.
+		const BatterySnapshot current = getBatterySnapshot();
+		const bool state_changed = current.powerState != old_power_state;
+
+		if ((current_time - last_time > delay_interval) || state_changed) // Only do this when the elapsed time is greater than delay_interval or the power state changes
 		{
 			// Update the time
 			time(&rawtime);
 			timeinfo = localtime(&rawtime);
 
-			// printf("PWR_STT: %d, %d\n", current_power_state,
-			// old_power_state);//Just for debugging
-
 			last_time = current_time;
-			SDL_PowerState state =
-				SDL_GetPowerInfo(&secs, &pct); // Might be benefic in terms of
-												// performance to only do this here
-			if ((current_power_state != POWER_CHARGED) ||(current_power_state !=old_power_state)) // Only record when it's not full and the state changed
-			{
 
+			// Record when the battery is not full, or when the state just changed.
+			if (current.powerState != POWER_CHARGED || state_changed)
+			{
 				FILE *recorded_data = fopen(filename, "a");
 				if (recorded_data == NULL) {
 					if (debug) printf("Can't open file in append mode");
@@ -176,7 +175,7 @@ int main() {
 
 				// write in the file
 				fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d\n",
-						getBatteryPercentage(), getPowerState(), secs,
+						current.percentage, current.powerState, current.remainingSeconds,
 						timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec,
 						timeinfo->tm_mday, timeinfo->tm_mon + 1,
 						1900 + timeinfo->tm_year);
@@ -185,11 +184,11 @@ int main() {
 				fclose(recorded_data);
 
 				// print on the command line for debugging
-				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d\n", getBatteryPercentage(), getPowerState(), secs, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
+				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
 				// format: percentage, state, remaining, hh, mm, ss, dd, MM, yy
 			}
 
-			old_power_state = current_power_state;
+			old_power_state = current.powerState;
 		}
 		SDL_Delay(500);
   	}

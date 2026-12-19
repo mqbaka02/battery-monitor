@@ -64,17 +64,9 @@ SingleInstantBatteryState::~SingleInstantBatteryState(){
 
 
 SingleInstantBatteryState* read_from_log_file(char *filename){
-
-    SingleInstantBatteryState* the_data;
-    //Open the file
-    //Count the total number of lines
-    //Allocate the_data according to how many lines there are
-    //Read values line by line
-    //Each line is one item,
-    //Line is like this batteryStatus, powerStatus, remainingTime, hours, minutes, secconds, day, month, year
-    //Append each line to the_data
-
-    return the_data;
+    // Not implemented yet. Use read_from_log_file_vector() instead.
+    (void)filename;
+    return nullptr;
 }
 
 
@@ -142,9 +134,9 @@ int getSecondsFromTimeStamp(Timestamp t)
 
 PairDataWithCount getXYandCount(std::vector<SingleInstantBatteryState> data)
 {
-    int *x;
-    int *y;
-    int count= data.size();
+    int count = static_cast<int>(data.size());
+    int *x = new int[count];
+    int *y = new int[count];
     printf("Total count: %d", count);
     PairDataWithCount result= {x, y, count};
     int counter= 0;
