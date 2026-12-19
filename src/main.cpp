@@ -16,6 +16,7 @@
 #include "hours.h"
 #include "data.h"
 #include "read_logs.h"
+#include "stats.h"
 
 namespace {
 
@@ -395,6 +396,8 @@ namespace {
         FileStamp selectedStamp;
         bool fitXAxis = true;
         bool showAllLogs = false;
+        bool showStats = false;
+        BatteryStats stats;
         Uint32 lastLogCheck = 0;
     };
 
@@ -498,6 +501,90 @@ namespace {
 
             ImGui::EndCombo();
         }
+    }
+
+    /* Stats button at the left of the day selector. */
+    void statsButtonSection(AppState& app)
+    {
+        ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_SIZE.x - 212.0f, 8.0f));
+        if (ImGui::Button("Stats", ImVec2(56.0f, 0.0f)))
+        {
+            refreshLogs(app);
+
+            std::vector<std::string> paths;
+            paths.reserve(app.allLogs.size());
+            for (const LogFile& log : app.allLogs) paths.push_back(log.path);
+
+            app.stats = computeStats(paths);
+            app.showStats = true;
+        }
+    }
+
+    std::string formatDuration(double seconds)
+    {
+        const long total = static_cast<long>(seconds + 0.5);
+        const long hours = total / 3600;
+        const long minutes = (total % 3600) / 60;
+        const long secs = total % 60;
+
+        char text[64];
+        if (hours > 0)
+            std::snprintf(text, sizeof(text), "%ldh %02ldm", hours, minutes);
+        else if (minutes > 0)
+            std::snprintf(text, sizeof(text), "%ldm %02lds", minutes, secs);
+        else
+            std::snprintf(text, sizeof(text), "%lds", secs);
+        return text;
+    }
+
+    std::string formatStartTime(double epochSeconds)
+    {
+        const std::time_t time = static_cast<std::time_t>(epochSeconds);
+        const std::tm* t = std::localtime(&time);
+        if (!t) return "Unknown";
+
+        char text[64];
+        std::strftime(text, sizeof(text), "%d-%m-%Y %H:%M", t);
+        return text;
+    }
+
+    /* Submit this after the plot so the window stays on top of it. */
+    void statsSection(AppState& app)
+    {
+        if (!app.showStats) return;
+
+        ImGui::SetNextWindowSize(ImVec2(300, 190), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("Stats", &app.showStats))
+        {
+            ImGui::Text("Logs recorded: %zu", app.stats.logCount);
+            ImGui::Text("Log entries: %zu", app.stats.recordCount);
+
+            if (app.stats.hasBatteryLife)
+                ImGui::Text(
+                    "Average battery life: %s",
+                    formatDuration(app.stats.averageBatteryLifeSeconds).c_str()
+                );
+            else
+                ImGui::TextUnformatted("Average battery life: N/A");
+
+            ImGui::Text(
+                "Time on battery: %s",
+                formatDuration(app.stats.onBatterySeconds).c_str()
+            );
+            ImGui::Text(
+                "Time plugged: %s",
+                formatDuration(app.stats.pluggedSeconds).c_str()
+            );
+
+            if (app.stats.hasStartTime)
+                ImGui::Text(
+                    "Recording started: %s",
+                    formatStartTime(app.stats.startTime).c_str()
+                );
+            else
+                ImGui::TextUnformatted("Recording started: N/A");
+        }
+        ImGui::End();
     }
 
     void plotPanelSection(AppState& app, const ImGuiIO& io)
@@ -613,12 +700,14 @@ namespace {
                 BATTERY_PANEL_SIZE
             );
             batterySection(battery);
+            statsButtonSection(app);
             daySelectorSection(app);
             ImGui::End();
 
             plotPanelSection(app, io);
 
             if (app.showAllLogs) moreRecordsSection(app);
+            statsSection(app);
 
             renderFrame(renderer);
             logBattery(logFile, ++frameCount, battery);
