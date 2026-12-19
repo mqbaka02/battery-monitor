@@ -18,6 +18,9 @@
 .vscode/
 .idea/
 
+# ImGui window layout saved at runtime
+/imgui.ini
+
 # Logs and binaries
 *.log
 log.txt
