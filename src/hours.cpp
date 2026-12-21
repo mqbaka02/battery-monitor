@@ -56,9 +56,9 @@ BatterySnapshot getBatterySnapshot()
 
 std::string formatRemaining(int remainingSeconds) {
     if (remainingSeconds != -1) {
-        return("Time remaining: " + std::to_string(getHours(remainingSeconds)) + " hours " + std::to_string(getMinutes(remainingSeconds)) + " minutes " + std::to_string(getRestSeconds(remainingSeconds)) + " seconds\n");
+        return("Time remaining: " + std::to_string(getHours(remainingSeconds)) + " hours " + std::to_string(getMinutes(remainingSeconds)) + " minutes " + std::to_string(getRestSeconds(remainingSeconds)) + " seconds");
     } else {
-        return("Time remaining: unknown\n");
+        return("Time remaining: unknown");
     }
 }
 

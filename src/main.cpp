@@ -35,14 +35,21 @@ namespace {
     constexpr int WINDOW_HEIGHT = 640;
 
     constexpr ImVec2 BATTERY_PANEL_POS  {0, 0};
-    constexpr ImVec2 BATTERY_PANEL_SIZE {960, 110};
-    constexpr float  PLOT_PANEL_TOP     = 110;
-    constexpr float  PLOT_PANEL_MARGIN  = 0;   // bottom margin
+    constexpr float  BATTERY_PANEL_WIDTH = 960;
+    constexpr float  PLOT_PANEL_MARGIN  = 0.0f; // bottom margin
 
     /*The battery panel has two text columns and a bar below them.*/
-    constexpr float  INFO_COLUMN_X = 440.0f;
-    constexpr float  INFO_START_Y  = 8.0f;
-    constexpr float  BATTERY_BAR_Y = 76.0f;
+    constexpr float  PANEL_PADDING    = 8.0f; // padding around the panel content
+    constexpr float  INFO_START_Y     = 8.0f;
+    constexpr int    INFO_LINE_COUNT  = 3;    // three text lines per column
+    constexpr float  INFO_COLUMN_GAP  = 24.0f; // space between the two text columns
+    constexpr float  BAR_TOP_GAP      = 8.0f; // space between the texts and the battery bar
+
+    /*Right side of the battery panel: Stats button and day selector.*/
+    constexpr float  STATS_BUTTON_WIDTH  = 56.0f;
+    constexpr float  STATS_BUTTON_OFFSET = 212.0f; // from the panel right edge to the button left
+    constexpr float  DAY_COMBO_WIDTH     = 140.0f;
+    constexpr float  DAY_COMBO_OFFSET    = 152.0f; // from the panel right edge to the combo left
 
     constexpr ImGuiWindowFlags PANEL_FLAGS=
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
@@ -177,27 +184,134 @@ namespace {
         return "N/A";
     }
 
+    /*Texts of the battery panel, measured so the columns can be placed
+       from the current text size.*/
+    struct BatteryTexts
+    {
+        std::string capacity;
+        std::string remaining;
+        std::string estimate;
+        std::string cpu;
+        std::string wifi;
+        std::string bluetooth;
+        float leftWidth;
+        float rightWidth;
+    };
+
+    BatteryTexts buildBatteryTexts(const BatteryInfo& battery, const LiveEstimate& estimate,
+                                   int cpuUsage, int wifiState, int bluetoothState)
+    {
+        BatteryTexts texts;
+        char buffer[128];
+
+        std::snprintf(buffer, sizeof(buffer), "Battery capacity : %d%%", battery.percentage);
+        texts.capacity = buffer;
+        texts.remaining = battery.remaining;
+        texts.estimate = formatEstimate(estimate);
+
+        if (cpuUsage >= 0)
+            std::snprintf(buffer, sizeof(buffer), "CPU usage: %d%%", cpuUsage);
+        else
+            std::snprintf(buffer, sizeof(buffer), "CPU usage: N/A");
+        texts.cpu = buffer;
+
+        std::snprintf(buffer, sizeof(buffer), "Wi-Fi: %s", serviceStateLabel(wifiState));
+        texts.wifi = buffer;
+
+        std::snprintf(buffer, sizeof(buffer), "Bluetooth: %s", serviceStateLabel(bluetoothState));
+        texts.bluetooth = buffer;
+
+        texts.leftWidth = std::max
+        (
+            ImGui::CalcTextSize(texts.capacity.c_str()).x,
+            std::max
+            (
+                ImGui::CalcTextSize(texts.remaining.c_str()).x,
+                ImGui::CalcTextSize(texts.estimate.c_str()).x
+            )
+        );
+        texts.rightWidth = std::max
+        (
+            ImGui::CalcTextSize(texts.cpu.c_str()).x,
+            std::max
+            (
+                ImGui::CalcTextSize(texts.wifi.c_str()).x,
+                ImGui::CalcTextSize(texts.bluetooth.c_str()).x
+            )
+        );
+        return texts;
+    }
+
+    /*Positions that depend on the current text size, so the panel and the plot
+       stay correct when the font size changes. No text or control overlaps.*/
+    struct BatteryLayout
+    {
+        float leftX;
+        float leftY;
+        float rightX;
+        float rightY;
+        float barY;
+        float panelHeight;
+    };
+
+    BatteryLayout computeBatteryLayout(float leftWidth, float rightWidth)
+    {
+        const float lineHeight = ImGui::GetTextLineHeight();
+        const float lineStep   = ImGui::GetTextLineHeightWithSpacing();
+        const float frameHeight = ImGui::GetFrameHeight();
+        const float textBlockHeight = (INFO_LINE_COUNT - 1) * lineStep + lineHeight;
+        const float contentRight = BATTERY_PANEL_WIDTH - PANEL_PADDING;
+
+        // The Stats button and day selector sit at the top right.
+        const float controlsLeft = BATTERY_PANEL_WIDTH - STATS_BUTTON_OFFSET;
+        const float controlsBottom = INFO_START_Y + frameHeight;
+
+        // Move the left column below the controls when it is too wide.
+        const float leftX = PANEL_PADDING;
+        const float textStartY = leftX + leftWidth > controlsLeft
+            ? controlsBottom + INFO_COLUMN_GAP
+            : INFO_START_Y;
+        const float leftBottom = textStartY + textBlockHeight;
+
+        // Place the right column after the left column when both fit.
+        float rightX = leftX + leftWidth + INFO_COLUMN_GAP;
+        float rightY = textStartY;
+        if (rightX + rightWidth > contentRight)
+        {
+            // Too wide to sit side by side: stack the right column below.
+            rightX = leftX;
+            rightY = leftBottom + INFO_COLUMN_GAP;
+        }
+        else if (rightX + rightWidth > controlsLeft && rightY == INFO_START_Y)
+        {
+            // Move the right column below the controls when it hits them.
+            rightY = controlsBottom + INFO_COLUMN_GAP;
+        }
+
+        const float rightBottom = rightY + textBlockHeight;
+        const float barY = std::max(leftBottom, rightBottom) + BAR_TOP_GAP;
+        const float barHeight = BATTERY_HEIGHT + 2 * BATTERY_BORDER;
+        return { leftX, textStartY, rightX, rightY, barY, barY + barHeight + PANEL_PADDING };
+    }
+
     /* Draws the battery readout and bar. */
-    void batterySection(const BatteryInfo& battery, const LiveEstimate& estimate,
-                        int cpuUsage, int wifiState, int bluetoothState)
+    void batterySection(const BatteryInfo& battery, const BatteryTexts& texts,
+                        const BatteryLayout& layout)
     {
         // Left column: battery texts.
-        ImGui::SetCursorPos(ImVec2(8.0f, INFO_START_Y));
-        ImGui::Text("Battery capacity : %d%%", battery.percentage);
-        ImGui::Text("%s", battery.remaining.c_str());
-        ImGui::TextUnformatted(formatEstimate(estimate).c_str());
+        ImGui::SetCursorPos(ImVec2(layout.leftX, layout.leftY));
+        ImGui::TextUnformatted(texts.capacity.c_str());
+        ImGui::TextUnformatted(texts.remaining.c_str());
+        ImGui::TextUnformatted(texts.estimate.c_str());
 
         // Right column: CPU, Wi-Fi and Bluetooth states.
-        ImGui::SetCursorPos(ImVec2(INFO_COLUMN_X, INFO_START_Y));
-        if (cpuUsage >= 0)
-            ImGui::Text("CPU usage: %d%%", cpuUsage);
-        else
-            ImGui::TextUnformatted("CPU usage: N/A");
-        ImGui::Text("Wi-Fi: %s", serviceStateLabel(wifiState));
-        ImGui::Text("Bluetooth: %s", serviceStateLabel(bluetoothState));
+        ImGui::SetCursorPos(ImVec2(layout.rightX, layout.rightY));
+        ImGui::TextUnformatted(texts.cpu.c_str());
+        ImGui::TextUnformatted(texts.wifi.c_str());
+        ImGui::TextUnformatted(texts.bluetooth.c_str());
 
         // Battery bar across the bottom of the panel.
-        ImGui::SetCursorPos(ImVec2(8.0f, BATTERY_BAR_Y));
+        ImGui::SetCursorPos(ImVec2(layout.leftX, layout.barY));
         drawBattery
         (
             ImGui::GetWindowDrawList(),
@@ -840,8 +954,8 @@ namespace {
     /* Day selector at the top right of the battery panel. */
     void daySelectorSection(AppState& app)
     {
-        ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_SIZE.x - 152.0f, 8.0f));
-        ImGui::SetNextItemWidth(140.0f);
+        ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_WIDTH - DAY_COMBO_OFFSET, INFO_START_Y));
+        ImGui::SetNextItemWidth(DAY_COMBO_WIDTH);
         if (ImGui::BeginCombo("##log_select", app.selectedLabel.c_str()))
         {
             if (ImGui::IsWindowAppearing()) refreshLogs(app);
@@ -871,8 +985,8 @@ namespace {
     /* Stats button at the left of the day selector. */
     void statsButtonSection(AppState& app)
     {
-        ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_SIZE.x - 212.0f, 8.0f));
-        if (ImGui::Button("Stats", ImVec2(56.0f, 0.0f)) && !app.statsPending)
+        ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_WIDTH - STATS_BUTTON_OFFSET, INFO_START_Y));
+        if (ImGui::Button("Stats", ImVec2(STATS_BUTTON_WIDTH, 0.0f)) && !app.statsPending)
         {
             refreshLogs(app);
 
@@ -979,7 +1093,7 @@ namespace {
         ImGui::End();
     }
 
-    void plotPanelSection(AppState& app, const ImGuiIO& io)
+    void plotPanelSection(AppState& app, const ImGuiIO& io, float plotTop)
     {
         // Remove the default padding for the next window
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -987,8 +1101,8 @@ namespace {
         beginPanel
         (
             "Plot",
-            ImVec2(0, PLOT_PANEL_TOP),
-            ImVec2(io.DisplaySize.x, io.DisplaySize.y - PLOT_PANEL_TOP - PLOT_PANEL_MARGIN)
+            ImVec2(0, plotTop),
+            ImVec2(io.DisplaySize.x, io.DisplaySize.y - plotTop - PLOT_PANEL_MARGIN)
         );
         // The next line is needed whenever we use PushStyleVar
         ImGui::PopStyleVar();
@@ -1103,18 +1217,22 @@ namespace {
             }
             refreshTodayLog(app);
 
+            // Recompute the panel and plot sizes from the current text size.
+            const BatteryTexts texts = buildBatteryTexts(
+                battery, app.estimate, cpuUsage, wifiState, bluetoothState);
+            const BatteryLayout layout = computeBatteryLayout(texts.leftWidth, texts.rightWidth);
             beginPanel
             (
                 "Battery",
                 BATTERY_PANEL_POS,
-                BATTERY_PANEL_SIZE
+                ImVec2(BATTERY_PANEL_WIDTH, layout.panelHeight)
             );
-            batterySection(battery, app.estimate, cpuUsage, wifiState, bluetoothState);
+            batterySection(battery, texts, layout);
             statsButtonSection(app);
             daySelectorSection(app);
             ImGui::End();
 
-            plotPanelSection(app, io);
+            plotPanelSection(app, io, BATTERY_PANEL_POS.y + layout.panelHeight);
 
             if (app.showAllLogs) moreRecordsSection(app);
             statsSection(app, cpuUsage);
