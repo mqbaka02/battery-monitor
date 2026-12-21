@@ -27,6 +27,9 @@ int getRestSeconds(int seconds);
 
 BatterySnapshot getBatterySnapshot();
 
+/* Formats a remaining time in seconds. -1 means unknown. */
+std::string formatRemaining(int remainingSeconds);
+
 std::string getRemaining(void);
 int getBatteryPercentage();
 

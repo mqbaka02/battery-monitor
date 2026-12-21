@@ -49,6 +49,13 @@ namespace {
     /*Time interval for logging*/
     constexpr int LOG_EVERY_N_FRAMES = 60;
 
+    /*Frame rate cap: keeps the app from using much CPU and battery*/
+    constexpr int TARGET_FPS = 60;
+    constexpr Uint64 FRAME_TIME_MS = 1000 / TARGET_FPS;
+
+    /*The battery is read once per second, not once per frame*/
+    constexpr Uint64 BATTERY_READ_INTERVAL_MS = 1000;
+
     struct BatteryInfo
     {
         int         percentage;
@@ -56,9 +63,11 @@ namespace {
         std::string remaining;
     };
 
+    /*One SDL_GetPowerInfo() call fills all battery fields.*/
     BatteryInfo readBattery()
     {
-        return { getBatteryPercentage(), getPowerState(), getRemaining() };
+        const BatterySnapshot snapshot = getBatterySnapshot();
+        return { snapshot.percentage, snapshot.powerState, formatRemaining(snapshot.remainingSeconds) };
     }
 
     ImU32 decideColor(int powerState)
@@ -711,11 +720,20 @@ namespace {
         const ImGuiIO& io = ImGui::GetIO();
         int frameCount = 0;
 
+        BatteryInfo battery = readBattery();
+        Uint64 lastBatteryRead = SDL_GetTicks();
+
         while (pumpEvents())
         {
+            const Uint64 frameStart = SDL_GetTicks();
+
             beginImGuiFrame();
 
-            const BatteryInfo battery = readBattery();
+            if (frameStart - lastBatteryRead >= BATTERY_READ_INTERVAL_MS)
+            {
+                battery = readBattery();
+                lastBatteryRead = frameStart;
+            }
             refreshTodayLog(app);
 
             beginPanel
@@ -736,6 +754,11 @@ namespace {
 
             renderFrame(renderer);
             logBattery(logFile, ++frameCount, battery);
+
+            // Cap the frame rate so the app does not drain the battery.
+            const Uint64 frameElapsed = SDL_GetTicks() - frameStart;
+            if (frameElapsed < FRAME_TIME_MS)
+                SDL_Delay(static_cast<Uint32>(FRAME_TIME_MS - frameElapsed));
         }
     }
 

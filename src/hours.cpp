@@ -54,14 +54,16 @@ BatterySnapshot getBatterySnapshot()
     return snapshot;
 }
 
-std::string getRemaining(void) {
-    const BatterySnapshot snapshot = getBatterySnapshot();
-
-    if (snapshot.remainingSeconds != -1) {
-        return("Time remaining: " + std::to_string(getHours(snapshot.remainingSeconds)) + " hours " + std::to_string(getMinutes(snapshot.remainingSeconds)) + " minutes " + std::to_string(getRestSeconds(snapshot.remainingSeconds)) + " seconds\n");
+std::string formatRemaining(int remainingSeconds) {
+    if (remainingSeconds != -1) {
+        return("Time remaining: " + std::to_string(getHours(remainingSeconds)) + " hours " + std::to_string(getMinutes(remainingSeconds)) + " minutes " + std::to_string(getRestSeconds(remainingSeconds)) + " seconds\n");
     } else {
         return("Time remaining: unknown\n");
     }
+}
+
+std::string getRemaining(void) {
+    return formatRemaining(getBatterySnapshot().remainingSeconds);
 }
 
 int getBatteryPercentage()
