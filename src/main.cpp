@@ -31,13 +31,18 @@
 namespace {
 
     /*Window layout */
-    constexpr int WINDOW_WIDTH  = 480;
-    constexpr int WINDOW_HEIGHT = 360;
+    constexpr int WINDOW_WIDTH  = 960;
+    constexpr int WINDOW_HEIGHT = 640;
 
     constexpr ImVec2 BATTERY_PANEL_POS  {0, 0};
-    constexpr ImVec2 BATTERY_PANEL_SIZE {480, 150};
-    constexpr float  PLOT_PANEL_TOP     = 150;
+    constexpr ImVec2 BATTERY_PANEL_SIZE {960, 110};
+    constexpr float  PLOT_PANEL_TOP     = 110;
     constexpr float  PLOT_PANEL_MARGIN  = 0;   // bottom margin
+
+    /*The battery panel has two text columns and a bar below them.*/
+    constexpr float  INFO_COLUMN_X = 440.0f;
+    constexpr float  INFO_START_Y  = 8.0f;
+    constexpr float  BATTERY_BAR_Y = 76.0f;
 
     constexpr ImGuiWindowFlags PANEL_FLAGS=
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
@@ -46,7 +51,7 @@ namespace {
 
     /*Battery constants */
     constexpr int BATTERY_MARGIN = 8; // Default Imgui Window padding according to Google
-    constexpr int BATTERY_WIDTH  = 480 - 16;
+    constexpr int BATTERY_WIDTH  = 960 - 16;
     constexpr int BATTERY_HEIGHT = 5;
     constexpr int BATTERY_BORDER = 1;
 
@@ -176,9 +181,14 @@ namespace {
     void batterySection(const BatteryInfo& battery, const LiveEstimate& estimate,
                         int cpuUsage, int wifiState, int bluetoothState)
     {
+        // Left column: battery texts.
+        ImGui::SetCursorPos(ImVec2(8.0f, INFO_START_Y));
         ImGui::Text("Battery capacity : %d%%", battery.percentage);
         ImGui::Text("%s", battery.remaining.c_str());
         ImGui::TextUnformatted(formatEstimate(estimate).c_str());
+
+        // Right column: CPU, Wi-Fi and Bluetooth states.
+        ImGui::SetCursorPos(ImVec2(INFO_COLUMN_X, INFO_START_Y));
         if (cpuUsage >= 0)
             ImGui::Text("CPU usage: %d%%", cpuUsage);
         else
@@ -186,6 +196,8 @@ namespace {
         ImGui::Text("Wi-Fi: %s", serviceStateLabel(wifiState));
         ImGui::Text("Bluetooth: %s", serviceStateLabel(bluetoothState));
 
+        // Battery bar across the bottom of the panel.
+        ImGui::SetCursorPos(ImVec2(8.0f, BATTERY_BAR_Y));
         drawBattery
         (
             ImGui::GetWindowDrawList(),
@@ -296,7 +308,7 @@ namespace {
             else if (state == 0)
             {
                 result.dotX.push_back(x[i]);
-                result.dotY.push_back(0.0);
+                result.dotY.push_back(onLevel);
             }
             previous = state;
         }
@@ -323,6 +335,13 @@ namespace {
             ImPlot::SetNextLineStyle(color, 2.0f);
             ImPlot::PlotLine(label, line.lineX.data(), line.lineY.data(),
                              static_cast<int>(line.lineX.size()));
+        }
+        else
+        {
+            // No on period in this log. Add an empty item so the label still
+            // shows in the legend.
+            const double gap = std::numeric_limits<double>::quiet_NaN();
+            ImPlot::PlotLine(label, &gap, &gap, 1);
         }
         if (!line.dotX.empty())
         {
@@ -401,18 +420,23 @@ namespace {
             ImPlot::SetNextLineStyle(ImVec4(1.0f, 0.65f, 0.15f, 1.0f), 1.5f);
             ImPlot::PlotLine("CPU %", series.x.data(), series.cpu.data(), n);
         }
+        else
+        {
+            // No CPU data in this log. Keep the legend entry.
+            const double gap = std::numeric_limits<double>::quiet_NaN();
+            ImPlot::PlotLine("CPU %", &gap, &gap, 1);
+        }
 
-        // Wi-Fi and Bluetooth states, drawn near the bottom of the plot.
-        // The on level is a small percent value so the lines stay visible
-        // on the 0..100 battery scale.
+        // Wi-Fi is drawn at 40% and Bluetooth at 20% on the y axis.
+        // A horizontal line covers each period when the service is on.
         if (n > 0 && static_cast<int>(series.wifi.size()) == n)
         {
-            const ServiceLine wifi = buildServiceLine(series.x, series.wifi, 8.0);
+            const ServiceLine wifi = buildServiceLine(series.x, series.wifi, 40.0);
             plotServiceLine("Wi-Fi", "##wifi_dots", wifi, ImVec4(0.30f, 0.70f, 1.0f, 1.0f));
         }
         if (n > 0 && static_cast<int>(series.bluetooth.size()) == n)
         {
-            const ServiceLine bluetooth = buildServiceLine(series.x, series.bluetooth, 4.0);
+            const ServiceLine bluetooth = buildServiceLine(series.x, series.bluetooth, 20.0);
             plotServiceLine("Bluetooth", "##bluetooth_dots", bluetooth,
                             ImVec4(0.70f, 0.40f, 1.0f, 1.0f));
         }
