@@ -12,6 +12,7 @@
 #include <ctime>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -24,6 +25,8 @@
 #include "date_format.h"
 #include "estimate.h"
 #include "cpu_usage.h"
+#include "wifi_status.h"
+#include "bluetooth_status.h"
 
 namespace {
 
@@ -32,8 +35,8 @@ namespace {
     constexpr int WINDOW_HEIGHT = 360;
 
     constexpr ImVec2 BATTERY_PANEL_POS  {0, 0};
-    constexpr ImVec2 BATTERY_PANEL_SIZE {480, 100};
-    constexpr float  PLOT_PANEL_TOP     = 100;
+    constexpr ImVec2 BATTERY_PANEL_SIZE {480, 150};
+    constexpr float  PLOT_PANEL_TOP     = 150;
     constexpr float  PLOT_PANEL_MARGIN  = 0;   // bottom margin
 
     constexpr ImGuiWindowFlags PANEL_FLAGS=
@@ -162,9 +165,16 @@ namespace {
         ImGui::Begin(name, nullptr, PANEL_FLAGS);
     }
 
+    const char* serviceStateLabel(int state)
+    {
+        if (state == 1) return "On";
+        if (state == 0) return "Off";
+        return "N/A";
+    }
+
     /* Draws the battery readout and bar. */
     void batterySection(const BatteryInfo& battery, const LiveEstimate& estimate,
-                        int cpuUsage)
+                        int cpuUsage, int wifiState, int bluetoothState)
     {
         ImGui::Text("Battery capacity : %d%%", battery.percentage);
         ImGui::Text("%s", battery.remaining.c_str());
@@ -173,6 +183,8 @@ namespace {
             ImGui::Text("CPU usage: %d%%", cpuUsage);
         else
             ImGui::TextUnformatted("CPU usage: N/A");
+        ImGui::Text("Wi-Fi: %s", serviceStateLabel(wifiState));
+        ImGui::Text("Bluetooth: %s", serviceStateLabel(bluetoothState));
 
         drawBattery
         (
@@ -229,6 +241,94 @@ namespace {
             case POWER_ON_BATTERY: return "On battery";
 
             default:               return "Unknown";
+        }
+    }
+
+    /* Plot data for one service state. A horizontal line covers each period
+       when the service is on. Dots mark the rows where the state changes. */
+    struct ServiceLine
+    {
+        std::vector<double> lineX;
+        std::vector<double> lineY;
+        std::vector<double> dotX;
+        std::vector<double> dotY;
+    };
+
+    ServiceLine buildServiceLine(const std::vector<double>& x,
+                                 const std::vector<int>& status,
+                                 double onLevel)
+    {
+        ServiceLine result;
+        const size_t n = x.size();
+        if (status.size() != n) return result;
+
+        const double gap = std::numeric_limits<double>::quiet_NaN();
+        int previous = -2; // no previous row yet
+        bool running = false;
+        double runStartX = 0.0;
+
+        for (size_t i = 0; i < n; ++i)
+        {
+            int state = status[i];
+            if (state != 0 && state != 1) state = -1;
+            if (state == previous) continue;
+
+            if (running)
+            {
+                result.lineX.push_back(x[i]);
+                result.lineY.push_back(onLevel);
+                result.dotX.push_back(x[i]);
+                result.dotY.push_back(onLevel);
+                result.lineX.push_back(gap);
+                result.lineY.push_back(gap);
+                running = false;
+            }
+
+            if (state == 1)
+            {
+                running = true;
+                runStartX = x[i];
+                result.lineX.push_back(x[i]);
+                result.lineY.push_back(onLevel);
+                result.dotX.push_back(x[i]);
+                result.dotY.push_back(onLevel);
+            }
+            else if (state == 0)
+            {
+                result.dotX.push_back(x[i]);
+                result.dotY.push_back(0.0);
+            }
+            previous = state;
+        }
+
+        if (running)
+        {
+            // The service is still on at the last row.
+            result.lineX.push_back(x.back());
+            result.lineY.push_back(onLevel);
+            if (x.back() != runStartX)
+            {
+                result.dotX.push_back(x.back());
+                result.dotY.push_back(onLevel);
+            }
+        }
+        return result;
+    }
+
+    void plotServiceLine(const char* label, const char* dotLabel,
+                         const ServiceLine& line, const ImVec4& color)
+    {
+        if (line.lineX.size() >= 2)
+        {
+            ImPlot::SetNextLineStyle(color, 2.0f);
+            ImPlot::PlotLine(label, line.lineX.data(), line.lineY.data(),
+                             static_cast<int>(line.lineX.size()));
+        }
+        if (!line.dotX.empty())
+        {
+            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 4.0f, color, -1.0f);
+            ImPlot::PlotScatter(dotLabel, line.dotX.data(), line.dotY.data(),
+                                static_cast<int>(line.dotX.size()));
         }
     }
 
@@ -300,6 +400,21 @@ namespace {
         {
             ImPlot::SetNextLineStyle(ImVec4(1.0f, 0.65f, 0.15f, 1.0f), 1.5f);
             ImPlot::PlotLine("CPU %", series.x.data(), series.cpu.data(), n);
+        }
+
+        // Wi-Fi and Bluetooth states, drawn near the bottom of the plot.
+        // The on level is a small percent value so the lines stay visible
+        // on the 0..100 battery scale.
+        if (n > 0 && static_cast<int>(series.wifi.size()) == n)
+        {
+            const ServiceLine wifi = buildServiceLine(series.x, series.wifi, 8.0);
+            plotServiceLine("Wi-Fi", "##wifi_dots", wifi, ImVec4(0.30f, 0.70f, 1.0f, 1.0f));
+        }
+        if (n > 0 && static_cast<int>(series.bluetooth.size()) == n)
+        {
+            const ServiceLine bluetooth = buildServiceLine(series.x, series.bluetooth, 4.0);
+            plotServiceLine("Bluetooth", "##bluetooth_dots", bluetooth,
+                            ImVec4(0.70f, 0.40f, 1.0f, 1.0f));
         }
 
         ImPlot::EndPlot();
@@ -759,7 +874,7 @@ namespace {
 
         if (!app.showStats) return;
 
-        ImGui::SetNextWindowSize(ImVec2(300, 260), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(300, 330), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Stats", &app.showStats))
         {
             if (app.statsPending)
@@ -800,6 +915,22 @@ namespace {
                     ImGui::Text("Current CPU usage: %d%%", cpuUsage);
                 else
                     ImGui::TextUnformatted("Current CPU usage: N/A");
+
+                if (app.stats.hasWifiStatus)
+                    ImGui::Text(
+                        "Wi-Fi usage: %s",
+                        formatDuration(app.stats.wifiOnSeconds).c_str()
+                    );
+                else
+                    ImGui::TextUnformatted("Wi-Fi usage: N/A");
+
+                if (app.stats.hasBluetoothStatus)
+                    ImGui::Text(
+                        "Bluetooth usage: %s",
+                        formatDuration(app.stats.bluetoothOnSeconds).c_str()
+                    );
+                else
+                    ImGui::TextUnformatted("Bluetooth usage: N/A");
 
                 ImGui::Text(
                     "Time on battery: %s",
@@ -926,6 +1057,8 @@ namespace {
         // unknown (-1) until the next read.
         CpuUsageTracker cpuTracker;
         int cpuUsage = cpuTracker.sample();
+        int wifiState = readWifiStatus();
+        int bluetoothState = readBluetoothStatus();
         Uint64 lastBatteryRead = SDL_GetTicks();
 
         while (pumpEvents())
@@ -938,6 +1071,8 @@ namespace {
             {
                 battery = readBattery();
                 cpuUsage = cpuTracker.sample();
+                wifiState = readWifiStatus();
+                bluetoothState = readBluetoothStatus();
                 lastBatteryRead = frameStart;
             }
             refreshTodayLog(app);
@@ -948,7 +1083,7 @@ namespace {
                 BATTERY_PANEL_POS,
                 BATTERY_PANEL_SIZE
             );
-            batterySection(battery, app.estimate, cpuUsage);
+            batterySection(battery, app.estimate, cpuUsage, wifiState, bluetoothState);
             statsButtonSection(app);
             daySelectorSection(app);
             ImGui::End();

@@ -278,6 +278,8 @@ PlotSeries getXY(const std::vector<SingleInstantBatteryState>& data)
     result.y.reserve(data.size());
     result.power.reserve(data.size());
     result.cpu.reserve(data.size());
+    result.wifi.reserve(data.size());
+    result.bluetooth.reserve(data.size());
 
     for (const auto& item : data) {
         result.x.push_back(getEpochFromTimeStamp(item.getTimeStamp()));
@@ -286,6 +288,8 @@ PlotSeries getXY(const std::vector<SingleInstantBatteryState>& data)
         const int cpu = item.getCpuUsage();
         result.cpu.push_back(cpu >= 0 ? static_cast<double>(cpu)
                                       : std::numeric_limits<double>::quiet_NaN());
+        result.wifi.push_back(item.getWifiStatus());
+        result.bluetooth.push_back(item.getBluetoothStatus());
     }
     return result;
 }

@@ -55,6 +55,8 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
     int totalDecrease = 0;
     long long cpuSum = 0;
     std::size_t cpuCount = 0;
+    double cpuWeightedSum = 0.0; // CPU percent * row seconds
+    double cpuWeight = 0.0;      // total row seconds
 
     for (const std::string& path : logPaths)
     {
@@ -82,6 +84,12 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
                 cpuSum += cpu;
                 ++cpuCount;
             }
+
+            const int wifi = row.getWifiStatus();
+            if (wifi == 0 || wifi == 1) stats.hasWifiStatus = true;
+
+            const int bluetooth = row.getBluetoothStatus();
+            if (bluetooth == 0 || bluetooth == 1) stats.hasBluetoothStatus = true;
 
             const int power = row.getPowerStatus();
             const int percentage = row.getBatteryStatus();
@@ -132,6 +140,23 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
                 stats.onBatterySeconds += delta;
             else if (previousPower == POWER_CHARGING || previousPower == POWER_CHARGED)
                 stats.pluggedSeconds += delta;
+
+            // Sleep gaps are not usage time for CPU, Wi-Fi or Bluetooth.
+            if (delta <= MAX_STREAK_GAP_SECONDS)
+            {
+                const int previousCpu = rows[i - 1].getCpuUsage();
+                if (previousCpu >= 0 && previousCpu <= 100)
+                {
+                    cpuWeightedSum += static_cast<double>(previousCpu) * delta;
+                    cpuWeight += delta;
+                }
+
+                if (rows[i - 1].getWifiStatus() == 1)
+                    stats.wifiOnSeconds += delta;
+
+                if (rows[i - 1].getBluetoothStatus() == 1)
+                    stats.bluetoothOnSeconds += delta;
+            }
         }
 
         // The last streak can end at the end of the file (for example a
@@ -149,7 +174,10 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
     if (cpuCount > 0)
     {
         stats.hasCpuUsage = true;
-        stats.averageCpuUsagePercent = static_cast<double>(cpuSum) / static_cast<double>(cpuCount);
+        if (cpuWeight > 0.0)
+            stats.averageCpuUsagePercent = cpuWeightedSum / cpuWeight;
+        else
+            stats.averageCpuUsagePercent = static_cast<double>(cpuSum) / static_cast<double>(cpuCount);
     }
 
     return stats;

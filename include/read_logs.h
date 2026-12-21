@@ -26,6 +26,8 @@ struct PlotSeries {
     std::vector<double> y;
     std::vector<int> power;
     std::vector<double> cpu; // CPU usage in percent, NaN when unknown
+    std::vector<int> wifi; // Wi-Fi state: 1 on, 0 off, -1 when unknown
+    std::vector<int> bluetooth; // Bluetooth state: 1 on, 0 off, -1 when unknown
 };
 
 
