@@ -430,7 +430,7 @@ namespace {
         bool showAllLogs = false;
         bool showStats = false;
         BatteryStats stats;
-        Uint32 lastLogCheck = 0;
+        Uint64 lastLogCheck = 0;
     };
 
     std::string labelForPath(const AppState& app, const std::string& path)
@@ -483,13 +483,27 @@ namespace {
         else clearLog(app);
     }
 
+    /* Updates todayPath and todayKey. Returns true when the date changed. */
+    bool updateTodayPath(AppState& app)
+    {
+        const std::string todayName = getTodayLogName();
+        const std::string path =
+            app.logDirectory.empty() || todayName.empty()
+                ? ""
+                : app.logDirectory + "/" + todayName;
+
+        if (path == app.todayPath) return false;
+
+        app.todayPath = path;
+        parseLogName(todayName, app.todayKey);
+        return true;
+    }
+
     void initLogState(AppState& app)
     {
         app.logDirectory = getLogDirectory();
-        const std::string todayName = getTodayLogName();
-        app.todayPath =
-            app.logDirectory.empty() || todayName.empty() ? "" : app.logDirectory + "/" + todayName;
-        parseLogName(todayName, app.todayKey);
+        app.todayPath.clear();
+        updateTodayPath(app);
         refreshLogs(app);
 
         app.selectedPath = app.todayPath;
@@ -500,15 +514,25 @@ namespace {
         app.lastLogCheck = SDL_GetTicks();
     }
 
-    /* Reload today's log when the logger adds new rows. */
+    /* Reload today's log when the logger adds new rows. Move to the new
+       date file when the day changes. */
     void refreshTodayLog(AppState& app)
     {
+        const Uint64 nowTicks = SDL_GetTicks();
+        if (nowTicks - app.lastLogCheck < 1000) return;
+        app.lastLogCheck = nowTicks;
+
+        const bool wasToday = app.selectedPath == app.todayPath;
+        if (updateTodayPath(app))
+        {
+            // The old today file is now a past log. Show the new day as Today.
+            if (wasToday) selectLog(app, app.todayPath);
+            refreshLogs(app);
+            return;
+        }
+
         if (app.todayPath.empty() || app.selectedPath != app.todayPath) return;
 
-        const Uint32 nowTicks = SDL_GetTicks();
-        if (nowTicks - app.lastLogCheck < 1000) return;
-
-        app.lastLogCheck = nowTicks;
         const FileStamp stamp = getFileStamp(app.selectedPath);
         if (stamp == app.selectedStamp) return;
 

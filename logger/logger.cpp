@@ -73,6 +73,25 @@ int get_log_directory(char *path, size_t size)
     return 0;
 }
 
+int build_log_filename(const char *log_directory, const struct tm *timeinfo,
+                       char *filename, size_t size)
+{
+    int length = snprintf(
+        filename,
+        size,
+        "%s/%d-%d-%d.log",
+        log_directory,
+        timeinfo->tm_mday, timeinfo->tm_mon + 1, timeinfo->tm_year + 1900
+    );
+
+    if (length < 0 || (size_t)length >= size) {
+        fprintf(stderr, "Log filename is too long.\n");
+        return -1;
+    }
+
+    return 0;
+}
+
 int main() {
     time_t rawtime;
     struct tm *timeinfo;
@@ -89,18 +108,14 @@ int main() {
 	if (get_log_directory(log_directory, sizeof(log_directory)) != 0) {
         return 1;
     }
-	int length = snprintf(
-        filename,
-        sizeof(filename),
-        "%s/%d-%d-%d.log",
-        log_directory,
-        timeinfo->tm_mday, timeinfo->tm_mon + 1, timeinfo->tm_year + 1900
-    );
-
-	if (length < 0 || (size_t)length >= sizeof(filename)) {
-        fprintf(stderr, "Log filename is too long.\n");
+	if (build_log_filename(log_directory, timeinfo, filename, sizeof(filename)) != 0) {
         return 1;
     }
+
+    // Date of the current log file, used to switch files at midnight.
+    int file_day = timeinfo->tm_mday;
+    int file_month = timeinfo->tm_mon + 1;
+    int file_year = timeinfo->tm_year + 1900;
 
     // snprintf(filename, sizeof(filename), "%s/", get_log_path());
 
@@ -163,6 +178,19 @@ int main() {
 			timeinfo = localtime(&rawtime);
 
 			last_time = current_time;
+
+			// Move to the new date file when the day changes.
+			if (timeinfo->tm_mday != file_day ||
+			    timeinfo->tm_mon + 1 != file_month ||
+			    timeinfo->tm_year + 1900 != file_year)
+			{
+				if (build_log_filename(log_directory, timeinfo, filename, sizeof(filename)) != 0)
+					return 1;
+				file_day = timeinfo->tm_mday;
+				file_month = timeinfo->tm_mon + 1;
+				file_year = timeinfo->tm_year + 1900;
+				if (debug) printf("New day, switching to %s\n", filename);
+			}
 
 			// Record when the battery is not full, or when the state just changed.
 			if (current.powerState != POWER_CHARGED || state_changed)
