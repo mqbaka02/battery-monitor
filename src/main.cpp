@@ -18,6 +18,7 @@
 #include "read_logs.h"
 #include "stats.h"
 #include "date_format.h"
+#include "estimate.h"
 
 namespace {
 
@@ -26,8 +27,8 @@ namespace {
     constexpr int WINDOW_HEIGHT = 360;
 
     constexpr ImVec2 BATTERY_PANEL_POS  {0, 0};
-    constexpr ImVec2 BATTERY_PANEL_SIZE {480, 55};
-    constexpr float  PLOT_PANEL_TOP     = 55;
+    constexpr ImVec2 BATTERY_PANEL_SIZE {480, 80};
+    constexpr float  PLOT_PANEL_TOP     = 80;
     constexpr float  PLOT_PANEL_MARGIN  = 0;   // bottom margin
 
     constexpr ImGuiWindowFlags PANEL_FLAGS=
@@ -102,6 +103,52 @@ namespace {
         );
     }
 
+    std::string formatDuration(double seconds)
+    {
+        const long total = static_cast<long>(seconds + 0.5);
+        const long hours = total / 3600;
+        const long minutes = (total % 3600) / 60;
+        const long secs = total % 60;
+
+        char text[64];
+        if (hours > 0)
+            std::snprintf(text, sizeof(text), "%ldh %02ldm", hours, minutes);
+        else if (minutes > 0)
+            std::snprintf(text, sizeof(text), "%ldm %02lds", minutes, secs);
+        else
+            std::snprintf(text, sizeof(text), "%lds", secs);
+        return text;
+    }
+
+    /* Text for the live estimate from today's log. */
+    std::string formatEstimate(const LiveEstimate& estimate)
+    {
+        char text[128];
+        if (estimate.hasDischarge)
+        {
+            std::snprintf
+            (
+                text, sizeof(text),
+                "Log estimate: %.1f%% per hour, %s to empty",
+                estimate.dischargeRatePerHour,
+                formatDuration(estimate.timeToEmptySeconds).c_str()
+            );
+            return text;
+        }
+        if (estimate.hasCharge)
+        {
+            std::snprintf
+            (
+                text, sizeof(text),
+                "Log estimate: %.1f%% per hour, %s to full",
+                estimate.chargeRatePerHour,
+                formatDuration(estimate.timeToFullSeconds).c_str()
+            );
+            return text;
+        }
+        return "Log estimate: N/A";
+    }
+
     /*UI utility functions*/
     void beginPanel(const char* name, ImVec2 pos, ImVec2 size)
     {
@@ -111,10 +158,11 @@ namespace {
     }
 
     /* Draws the battery readout and bar. */
-    void batterySection(const BatteryInfo& battery)
+    void batterySection(const BatteryInfo& battery, const LiveEstimate& estimate)
     {
         ImGui::Text("Battery capacity : %d%%", battery.percentage);
         ImGui::Text("%s", battery.remaining.c_str());
+        ImGui::TextUnformatted(formatEstimate(estimate).c_str());
 
         drawBattery
         (
@@ -293,6 +341,11 @@ namespace {
                    size == other.size &&
                    modified == other.modified;
         }
+
+        bool operator!=(const FileStamp& other) const
+        {
+            return !(*this == other);
+        }
     };
 
     /* The logger saves files as <day>-<month>-<year>.log in this folder. */
@@ -426,6 +479,9 @@ namespace {
         std::string selectedPath;
         std::string selectedLabel;
         FileStamp selectedStamp;
+        FileStamp todayStamp;
+        std::vector<SingleInstantBatteryState> todayRows;
+        LiveEstimate estimate;
         bool fitXAxis = true;
         bool showAllLogs = false;
         bool showStats = false;
@@ -473,12 +529,53 @@ namespace {
         app.fitXAxis = true;
     }
 
+    /* Reads today's log and updates the live estimate. Also updates the plot
+       when "Today" is the selected log. */
+    void refreshTodayData(AppState& app)
+    {
+        if (app.todayPath.empty())
+        {
+            app.todayStamp = FileStamp{};
+            app.todayRows.clear();
+            app.estimate = LiveEstimate{};
+            if (app.selectedPath == app.todayPath) clearLog(app);
+            return;
+        }
+
+        app.todayStamp = getFileStamp(app.todayPath);
+        app.todayRows = app.todayStamp.exists
+            ? read_from_log_file_vector(app.todayPath.c_str())
+            : std::vector<SingleInstantBatteryState>{};
+        app.estimate = computeLiveEstimate(app.todayRows);
+
+        if (app.selectedPath == app.todayPath)
+        {
+            app.selectedStamp = app.todayStamp;
+            if (app.todayStamp.exists)
+            {
+                app.plots = getXY(app.todayRows);
+                app.segments = buildSegments(app.plots);
+            }
+            else
+            {
+                clearLog(app);
+            }
+        }
+    }
+
     void selectLog(AppState& app, const std::string& path)
     {
         app.selectedPath = path;
         app.selectedLabel = labelForPath(app, path);
-        app.selectedStamp = getFileStamp(path);
         app.fitXAxis = true;
+
+        if (path == app.todayPath)
+        {
+            refreshTodayData(app);
+            return;
+        }
+
+        app.selectedStamp = getFileStamp(path);
         if (app.selectedStamp.exists) loadLog(app, path);
         else clearLog(app);
     }
@@ -506,12 +603,8 @@ namespace {
         updateTodayPath(app);
         refreshLogs(app);
 
-        app.selectedPath = app.todayPath;
-        app.selectedLabel = "Today";
-        app.fitXAxis = true;
-        app.selectedStamp = getFileStamp(app.selectedPath);
-        if (app.selectedStamp.exists) loadLog(app, app.selectedPath);
         app.lastLogCheck = SDL_GetTicks();
+        selectLog(app, app.todayPath);
     }
 
     /* Reload today's log when the logger adds new rows. Move to the new
@@ -526,19 +619,17 @@ namespace {
         if (updateTodayPath(app))
         {
             // The old today file is now a past log. Show the new day as Today.
+            app.todayStamp = FileStamp{};
             if (wasToday) selectLog(app, app.todayPath);
+            else refreshTodayData(app);
             refreshLogs(app);
             return;
         }
 
-        if (app.todayPath.empty() || app.selectedPath != app.todayPath) return;
+        if (app.todayPath.empty()) return;
 
-        const FileStamp stamp = getFileStamp(app.selectedPath);
-        if (stamp == app.selectedStamp) return;
-
-        app.selectedStamp = stamp;
-        if (stamp.exists) loadLog(app, app.selectedPath);
-        else clearLog(app);
+        if (getFileStamp(app.todayPath) != app.todayStamp)
+            refreshTodayData(app);
     }
 
     /* Day selector at the top right of the battery panel. */
@@ -587,23 +678,6 @@ namespace {
             app.stats = computeStats(paths);
             app.showStats = true;
         }
-    }
-
-    std::string formatDuration(double seconds)
-    {
-        const long total = static_cast<long>(seconds + 0.5);
-        const long hours = total / 3600;
-        const long minutes = (total % 3600) / 60;
-        const long secs = total % 60;
-
-        char text[64];
-        if (hours > 0)
-            std::snprintf(text, sizeof(text), "%ldh %02ldm", hours, minutes);
-        else if (minutes > 0)
-            std::snprintf(text, sizeof(text), "%ldm %02lds", minutes, secs);
-        else
-            std::snprintf(text, sizeof(text), "%lds", secs);
-        return text;
     }
 
     /* Submit this after the plot so the window stays on top of it. */
@@ -775,7 +849,7 @@ namespace {
                 BATTERY_PANEL_POS,
                 BATTERY_PANEL_SIZE
             );
-            batterySection(battery);
+            batterySection(battery, app.estimate);
             statsButtonSection(app);
             daySelectorSection(app);
             ImGui::End();
