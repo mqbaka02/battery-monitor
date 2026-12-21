@@ -1,6 +1,7 @@
 #include "../include/hours.h"
 #include "../include/cpu_usage.h"
 #include "../include/wifi_status.h"
+#include "../include/bluetooth_status.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_power.h>
@@ -153,14 +154,15 @@ int main() {
 	CpuUsageTracker cpuUsage;
 	const int firstCpu = cpuUsage.sample();
 	const int firstWifi = readWifiStatus();
+	const int firstBluetooth = readBluetoothStatus();
 
 	// print once at start
-	fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, firstCpu, firstWifi);
+	fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, firstCpu, firstWifi, firstBluetooth);
 
 	fflush(recorded_data);
 	fclose(recorded_data);
 
-	if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, firstCpu, firstWifi);
+	if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, firstCpu, firstWifi, firstBluetooth);
 
 	while (running)
 	{
@@ -205,6 +207,7 @@ int main() {
 			{
 				const int cpuPercent = cpuUsage.sample();
 				const int wifiStatus = readWifiStatus();
+				const int bluetoothStatus = readBluetoothStatus();
 
 				FILE *recorded_data = fopen(filename, "a");
 				if (recorded_data == NULL) {
@@ -213,20 +216,21 @@ int main() {
 				}
 
 				// write in the file
-				fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n",
+				fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n",
 						current.percentage, current.powerState, current.remainingSeconds,
 						timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec,
 						timeinfo->tm_mday, timeinfo->tm_mon + 1,
-						1900 + timeinfo->tm_year, cpuPercent, wifiStatus);
+						1900 + timeinfo->tm_year, cpuPercent, wifiStatus, bluetoothStatus);
 				// force the writing immediately by flushing the buffer
 				fflush(recorded_data);
 				fclose(recorded_data);
 
 				// print on the command line for debugging
-				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, cpuPercent, wifiStatus);
-				// format: percentage, state, remaining, hh, mm, ss, dd, MM, yyyy, cpu percent, wifi
+				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, cpuPercent, wifiStatus, bluetoothStatus);
+				// format: percentage, state, remaining, hh, mm, ss, dd, MM, yyyy, cpu percent, wifi, bluetooth
 				// cpu percent is -1 when unknown
 				// wifi is 1 for on, 0 for off, -1 when unknown
+				// bluetooth is 1 for on, 0 for off, -1 when unknown
 				// remaining is in seconds (SDL_GetPowerInfo), -1 when unknown
 			}
 

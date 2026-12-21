@@ -22,6 +22,9 @@ int SingleInstantBatteryState::getCpuUsage() const{
 int SingleInstantBatteryState::getWifiStatus() const{
     return wifiStatus;
 }
+int SingleInstantBatteryState::getBluetoothStatus() const{
+    return bluetoothStatus;
+}
 
 Timestamp SingleInstantBatteryState::getTimeStamp() const{
     return timestamp;
@@ -41,7 +44,7 @@ void SingleInstantBatteryState::setTimeStamp(Timestamp arg){
     timestamp= arg;
 }
 
-SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year, int cpuPercent, int wifiState){
+SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year, int cpuPercent, int wifiState, int bluetoothState){
     Timestamp the_timestamp= {
         hours, minutes, seconds, day, month, year
     };
@@ -51,6 +54,7 @@ SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, i
     remainingTime= rTime;
     cpuUsage= cpuPercent;
     wifiStatus= wifiState;
+    bluetoothStatus= bluetoothState;
     //
 }
 
@@ -115,10 +119,12 @@ namespace {
 
         // The tenth field is the CPU usage in percent. Older rows do not have
         // it, so a missing or invalid value stays unknown (-1). The eleventh
-        // field is the Wi-Fi state and is only read when the CPU field is
-        // there. It is 1 for on, 0 for off and -1 for unknown.
+        // field is the Wi-Fi state and the twelfth is the Bluetooth state.
+        // Each one is only read when the field before it is there. They are
+        // 1 for on, 0 for off and -1 for unknown.
         int cpuUsage = -1;
         int wifiStatus = -1;
+        int bluetoothStatus = -1;
         int field = 0;
         if (readOptionalField(stream, field))
         {
@@ -127,6 +133,11 @@ namespace {
             if (readOptionalField(stream, field))
             {
                 if (field == 0 || field == 1) wifiStatus = field;
+
+                if (readOptionalField(stream, field))
+                {
+                    if (field == 0 || field == 1) bluetoothStatus = field;
+                }
             }
         }
 
@@ -141,7 +152,8 @@ namespace {
             month,
             year,
             cpuUsage,
-            wifiStatus
+            wifiStatus,
+            bluetoothStatus
         );
         return true;
     }
