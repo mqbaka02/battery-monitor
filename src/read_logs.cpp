@@ -19,6 +19,9 @@ int SingleInstantBatteryState::getRemainingTime() const{
 int SingleInstantBatteryState::getCpuUsage() const{
     return cpuUsage;
 }
+int SingleInstantBatteryState::getWifiStatus() const{
+    return wifiStatus;
+}
 
 Timestamp SingleInstantBatteryState::getTimeStamp() const{
     return timestamp;
@@ -38,7 +41,7 @@ void SingleInstantBatteryState::setTimeStamp(Timestamp arg){
     timestamp= arg;
 }
 
-SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year, int cpuPercent){
+SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year, int cpuPercent, int wifiState){
     Timestamp the_timestamp= {
         hours, minutes, seconds, day, month, year
     };
@@ -47,6 +50,7 @@ SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, i
     powerStatus= pStatus;
     remainingTime= rTime;
     cpuUsage= cpuPercent;
+    wifiStatus= wifiState;
     //
 }
 
@@ -77,6 +81,17 @@ SingleInstantBatteryState* read_from_log_file(char *filename){
 
 namespace {
 
+    /* Reads one optional comma-separated integer at the end of a log line.
+       Returns false when the field is not there. */
+    bool readOptionalField(std::istringstream& stream, int& value)
+    {
+        char comma = 0;
+        int parsed = 0;
+        if (!(stream >> comma >> parsed) || comma != ',') return false;
+        value = parsed;
+        return true;
+    }
+
     bool parseLogLine(const std::string& line, SingleInstantBatteryState& row)
     {
         int batteryStatus, powerStatus, remainingTime;
@@ -99,13 +114,21 @@ namespace {
         }
 
         // The tenth field is the CPU usage in percent. Older rows do not have
-        // it, so a missing or invalid value stays unknown (-1).
+        // it, so a missing or invalid value stays unknown (-1). The eleventh
+        // field is the Wi-Fi state and is only read when the CPU field is
+        // there. It is 1 for on, 0 for off and -1 for unknown.
         int cpuUsage = -1;
-        char cpuComma = 0;
-        int cpuPercent = -1;
-        if (stream >> cpuComma >> cpuPercent &&
-            cpuComma == ',' && cpuPercent >= 0 && cpuPercent <= 100)
-            cpuUsage = cpuPercent;
+        int wifiStatus = -1;
+        int field = 0;
+        if (readOptionalField(stream, field))
+        {
+            if (field >= 0 && field <= 100) cpuUsage = field;
+
+            if (readOptionalField(stream, field))
+            {
+                if (field == 0 || field == 1) wifiStatus = field;
+            }
+        }
 
         row = SingleInstantBatteryState(
             batteryStatus,
@@ -117,7 +140,8 @@ namespace {
             day,
             month,
             year,
-            cpuUsage
+            cpuUsage,
+            wifiStatus
         );
         return true;
     }

@@ -36,15 +36,17 @@ class SingleInstantBatteryState {
     int powerStatus; //charging, discharging, fully charged
     int remainingTime; // In seconds (SDL_GetPowerInfo), -1 when unknown
     int cpuUsage; // CPU usage in percent, -1 when unknown
+    int wifiStatus; // Wi-Fi state: 1 on, 0 off, -1 when unknown
     Timestamp timestamp;
 
 
     public:
-    SingleInstantBatteryState(int batteryStatus, int powerStatus, int remainingTime, int hours, int minutes, int secconds, int day, int month, int year, int cpuPercent = -1);
+    SingleInstantBatteryState(int batteryStatus, int powerStatus, int remainingTime, int hours, int minutes, int secconds, int day, int month, int year, int cpuPercent = -1, int wifiState = -1);
     int getBatteryStatus() const;
     int getPowerStatus() const;
     int getRemainingTime() const;
     int getCpuUsage() const;
+    int getWifiStatus() const;
     Timestamp getTimeStamp() const;
 
     void setBatteryStatus(int arg);

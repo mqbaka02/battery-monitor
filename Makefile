@@ -57,7 +57,7 @@ clean:
 
 
 LOGGER_SRC = logger/logger.cpp
-LOGGER_DEPS = src/hours.cpp src/cpu_usage.cpp
+LOGGER_DEPS = src/hours.cpp src/cpu_usage.cpp src/wifi_status.cpp
 LOGGER_OBJ = $(LOGGER_SRC:.cpp=.o) $(LOGGER_DEPS:.cpp=.o)
 
 LOGGER = logger/battery_status_logger_
