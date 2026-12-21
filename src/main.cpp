@@ -353,7 +353,9 @@ namespace {
 
     void plotSection_(const PlotSeries& series, const std::vector<Segment>& segments, bool& fitXAxis)
     {
-        if (!ImPlot::BeginPlot("Battery usage")) return;
+        // ImPlot uses a fixed default height (300 px) for size.y == 0.
+        // Pass -1 so the plot fills the whole plot panel.
+        if (!ImPlot::BeginPlot("Battery usage", ImVec2(-1.0f, -1.0f))) return;
 
         // Log rows store local wall-clock time. getEpochFromTimeStamp() converts
         // them with mktime(), so ImPlot must format axis labels in local time.
