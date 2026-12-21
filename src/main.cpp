@@ -611,19 +611,28 @@ namespace {
     {
         if (!app.showStats) return;
 
-        ImGui::SetNextWindowSize(ImVec2(300, 190), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(300, 220), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Stats", &app.showStats))
         {
             ImGui::Text("Logs recorded: %zu", app.stats.logCount);
             ImGui::Text("Log entries: %zu", app.stats.recordCount);
 
             if (app.stats.hasBatteryLife)
+            {
+                ImGui::Text(
+                    "Average discharge rate: %.1f%% per hour",
+                    app.stats.averageDischargeRatePerHour
+                );
                 ImGui::Text(
                     "Average battery life: %s",
                     formatDuration(app.stats.averageBatteryLifeSeconds).c_str()
                 );
+            }
             else
+            {
+                ImGui::TextUnformatted("Average discharge rate: N/A");
                 ImGui::TextUnformatted("Average battery life: N/A");
+            }
 
             ImGui::Text(
                 "Time on battery: %s",
