@@ -5,8 +5,8 @@ PKG_CONFIG := env PKG_CONFIG_PATH="$(CURDIR):$(PKG_CONFIG_PATH)" pkg-config
 
 IMGUI_BACKENDS_DIR := $(shell $(PKG_CONFIG) --variable=prefix imgui)/res/bindings
 
-CPPFLAGS += $(shell $(PKG_CONFIG) --cflags imgui implot sdl3) -Iinclude -I$(IMGUI_BACKENDS_DIR)
-LDLIBS   += $(shell $(PKG_CONFIG) --libs imgui implot sdl3)
+CPPFLAGS += $(shell $(PKG_CONFIG) --cflags imgui implot sdl3) -Iinclude -I$(IMGUI_BACKENDS_DIR) -pthread
+LDLIBS   += $(shell $(PKG_CONFIG) --libs imgui implot sdl3) -pthread
 
 #IMGUI_BACKENDS_DIR := $(shell pkg-config --variable=prefix imgui)/res/bindings
 IMGUI_PREFIX := $(shell sed -n 's/^prefix=//p' imgui.pc)

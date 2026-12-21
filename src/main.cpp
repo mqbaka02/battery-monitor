@@ -4,12 +4,15 @@
 #include <imgui_impl_sdlrenderer3.h>
 #include <implot.h>
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <future>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <pwd.h>
 #include <unistd.h>
@@ -415,7 +418,10 @@ namespace {
         return formatDate(time);
     }
 
-    std::vector<LogFile> listLogs(const std::string& directory)
+    /* Lists log files. First-record labels are cached by path so the files
+       are not opened again for the day selector. */
+    std::vector<LogFile> listLogs(const std::string& directory,
+                                  std::unordered_map<std::string, std::string>& labelCache)
     {
         std::vector<LogFile> logs;
         if (directory.empty()) return logs;
@@ -433,7 +439,13 @@ namespace {
             if (!parseLogName(name, key)) continue;
 
             const std::string path = entry.path().string();
-            logs.push_back({ name, path, key, formatLogLabel(path, key) });
+            auto cached = labelCache.find(path);
+            if (cached == labelCache.end())
+            {
+                const std::string label = formatLogLabel(path, key);
+                cached = labelCache.emplace(path, label).first;
+            }
+            logs.push_back({ name, path, key, cached->second });
         }
 
         std::sort
@@ -481,10 +493,14 @@ namespace {
         FileStamp selectedStamp;
         FileStamp todayStamp;
         std::vector<SingleInstantBatteryState> todayRows;
+        std::uintmax_t todayOffset = 0; // bytes of today's log already read
         LiveEstimate estimate;
+        std::unordered_map<std::string, std::string> labelCache;
         bool fitXAxis = true;
         bool showAllLogs = false;
         bool showStats = false;
+        bool statsPending = false;
+        std::future<BatteryStats> pendingStats;
         BatteryStats stats;
         Uint64 lastLogCheck = 0;
     };
@@ -506,7 +522,7 @@ namespace {
 
     void refreshLogs(AppState& app)
     {
-        app.allLogs = listLogs(app.logDirectory);
+        app.allLogs = listLogs(app.logDirectory, app.labelCache);
         app.recentLogs.clear();
         for (const LogFile& log : app.allLogs)
         {
@@ -529,23 +545,45 @@ namespace {
         app.fitXAxis = true;
     }
 
-    /* Reads today's log and updates the live estimate. Also updates the plot
-       when "Today" is the selected log. */
+    /* Reads new rows of today's log and updates the live estimate. Also
+       updates the plot when "Today" is the selected log. */
     void refreshTodayData(AppState& app)
     {
         if (app.todayPath.empty())
         {
             app.todayStamp = FileStamp{};
             app.todayRows.clear();
+            app.todayOffset = 0;
             app.estimate = LiveEstimate{};
             if (app.selectedPath == app.todayPath) clearLog(app);
             return;
         }
 
         app.todayStamp = getFileStamp(app.todayPath);
-        app.todayRows = app.todayStamp.exists
-            ? read_from_log_file_vector(app.todayPath.c_str())
-            : std::vector<SingleInstantBatteryState>{};
+        if (!app.todayStamp.exists)
+        {
+            app.todayRows.clear();
+            app.todayOffset = 0;
+        }
+        else
+        {
+            // The file only grows. Start again if it became smaller.
+            if (app.todayStamp.size < app.todayOffset)
+            {
+                app.todayRows.clear();
+                app.todayOffset = 0;
+            }
+
+            if (app.todayStamp.size > app.todayOffset)
+            {
+                std::uintmax_t newOffset = app.todayOffset;
+                const std::vector<SingleInstantBatteryState> newRows =
+                    readLogRowsFrom(app.todayPath.c_str(), app.todayOffset, newOffset);
+                app.todayOffset = newOffset;
+                app.todayRows.insert(app.todayRows.end(), newRows.begin(), newRows.end());
+            }
+        }
+
         app.estimate = computeLiveEstimate(app.todayRows);
 
         if (app.selectedPath == app.todayPath)
@@ -620,6 +658,8 @@ namespace {
         {
             // The old today file is now a past log. Show the new day as Today.
             app.todayStamp = FileStamp{};
+            app.todayRows.clear();
+            app.todayOffset = 0;
             if (wasToday) selectLog(app, app.todayPath);
             else refreshTodayData(app);
             refreshLogs(app);
@@ -667,7 +707,7 @@ namespace {
     void statsButtonSection(AppState& app)
     {
         ImGui::SetCursorPos(ImVec2(BATTERY_PANEL_SIZE.x - 212.0f, 8.0f));
-        if (ImGui::Button("Stats", ImVec2(56.0f, 0.0f)))
+        if (ImGui::Button("Stats", ImVec2(56.0f, 0.0f)) && !app.statsPending)
         {
             refreshLogs(app);
 
@@ -675,7 +715,9 @@ namespace {
             paths.reserve(app.allLogs.size());
             for (const LogFile& log : app.allLogs) paths.push_back(log.path);
 
-            app.stats = computeStats(paths);
+            // Reading all logs can take a while, so compute in the background.
+            app.pendingStats = std::async(std::launch::async, computeStats, paths);
+            app.statsPending = true;
             app.showStats = true;
         }
     }
@@ -683,47 +725,62 @@ namespace {
     /* Submit this after the plot so the window stays on top of it. */
     void statsSection(AppState& app)
     {
+        // Pick up the background result when it is ready.
+        if (app.statsPending && app.pendingStats.valid() &&
+            app.pendingStats.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            app.stats = app.pendingStats.get();
+            app.statsPending = false;
+        }
+
         if (!app.showStats) return;
 
         ImGui::SetNextWindowSize(ImVec2(300, 220), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Stats", &app.showStats))
         {
-            ImGui::Text("Logs recorded: %zu", app.stats.logCount);
-            ImGui::Text("Log entries: %zu", app.stats.recordCount);
-
-            if (app.stats.hasBatteryLife)
+            if (app.statsPending)
             {
-                ImGui::Text(
-                    "Average discharge rate: %.1f%% per hour",
-                    app.stats.averageDischargeRatePerHour
-                );
-                ImGui::Text(
-                    "Average battery life: %s",
-                    formatDuration(app.stats.averageBatteryLifeSeconds).c_str()
-                );
+                ImGui::TextUnformatted("Computing stats...");
             }
             else
             {
-                ImGui::TextUnformatted("Average discharge rate: N/A");
-                ImGui::TextUnformatted("Average battery life: N/A");
-            }
+                ImGui::Text("Logs recorded: %zu", app.stats.logCount);
+                ImGui::Text("Log entries: %zu", app.stats.recordCount);
 
-            ImGui::Text(
-                "Time on battery: %s",
-                formatDuration(app.stats.onBatterySeconds).c_str()
-            );
-            ImGui::Text(
-                "Time plugged: %s",
-                formatDuration(app.stats.pluggedSeconds).c_str()
-            );
+                if (app.stats.hasBatteryLife)
+                {
+                    ImGui::Text(
+                        "Average discharge rate: %.1f%% per hour",
+                        app.stats.averageDischargeRatePerHour
+                    );
+                    ImGui::Text(
+                        "Average battery life: %s",
+                        formatDuration(app.stats.averageBatteryLifeSeconds).c_str()
+                    );
+                }
+                else
+                {
+                    ImGui::TextUnformatted("Average discharge rate: N/A");
+                    ImGui::TextUnformatted("Average battery life: N/A");
+                }
 
-            if (app.stats.hasStartTime)
                 ImGui::Text(
-                    "Recording started: %s",
-                    formatDateEpoch(app.stats.startTime).c_str()
+                    "Time on battery: %s",
+                    formatDuration(app.stats.onBatterySeconds).c_str()
                 );
-            else
-                ImGui::TextUnformatted("Recording started: N/A");
+                ImGui::Text(
+                    "Time plugged: %s",
+                    formatDuration(app.stats.pluggedSeconds).c_str()
+                );
+
+                if (app.stats.hasStartTime)
+                    ImGui::Text(
+                        "Recording started: %s",
+                        formatDateEpoch(app.stats.startTime).c_str()
+                    );
+                else
+                    ImGui::TextUnformatted("Recording started: N/A");
+            }
         }
         ImGui::End();
     }

@@ -2,6 +2,7 @@
 #include<stdio.h>
 #include<vector>
 #include<cstdio>
+#include<cstdint>
 
 typedef struct
 {
@@ -58,6 +59,13 @@ class SingleInstantBatteryState {
 /* Not implemented yet. Returns nullptr; use read_from_log_file_vector(). */
 SingleInstantBatteryState* read_from_log_file(char *filename);
 std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char *filename);
+
+/* Reads complete log rows starting at byte offset `offset`. Stops before a
+   last line that has no newline yet. Sets `newOffset` to the byte position
+   after the last row read. */
+std::vector<SingleInstantBatteryState> readLogRowsFrom(const char *filename,
+                                                       std::uintmax_t offset,
+                                                       std::uintmax_t& newOffset);
 bool readFirstTimestamp(const char *filename, Timestamp& timestamp);
 int getSecondsFromTimeStamp(Timestamp t);
 double getEpochFromTimeStamp(Timestamp t);

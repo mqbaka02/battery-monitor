@@ -70,24 +70,10 @@ SingleInstantBatteryState* read_from_log_file(char *filename){
 }
 
 
-std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char* filename)
-{
-    std::vector<SingleInstantBatteryState> the_data;
+namespace {
 
-    std::ifstream file(filename);
-
-    if (!file.is_open()) {
-        std::cerr << "Error: Could not open file " << filename << '\n';
-        return the_data;
-    }
-
-    std::string line;
-
-    while (std::getline(file, line)) {
-        if (line.empty()) {
-            continue;
-        }
-
+    bool parseLogLine(const std::string& line, SingleInstantBatteryState& row)
+    {
         int batteryStatus, powerStatus, remainingTime;
         int hours, minutes, seconds, day, month, year;
         char comma;
@@ -104,10 +90,10 @@ std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char* fil
                      >> month >> comma
                      >> year)) {
             std::cerr << "Warning: Invalid line: " << line << '\n';
-            continue;
+            return false;
         }
 
-        the_data.emplace_back(
+        row = SingleInstantBatteryState(
             batteryStatus,
             powerStatus,
             remainingTime,
@@ -118,9 +104,49 @@ std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char* fil
             month,
             year
         );
+        return true;
+    }
+
+} // namespace
+
+std::vector<SingleInstantBatteryState> readLogRowsFrom(const char* filename,
+                                                       std::uintmax_t offset,
+                                                       std::uintmax_t& newOffset)
+{
+    std::vector<SingleInstantBatteryState> the_data;
+    newOffset = offset;
+
+    std::ifstream file(filename, std::ios::binary);
+
+    if (!file.is_open()) {
+        std::cerr << "Error: Could not open file " << filename << '\n';
+        return the_data;
+    }
+
+    file.seekg(static_cast<std::streamoff>(offset));
+    if (!file) return the_data;
+
+    std::string line;
+
+    while (std::getline(file, line)) {
+        // A last line without a newline may still be written by the logger.
+        if (file.eof()) break;
+
+        newOffset += static_cast<std::uintmax_t>(line.size()) + 1; // includes '\n'
+
+        if (line.empty()) continue;
+
+        SingleInstantBatteryState row(0, 0, 0, 0, 0, 0, 0, 0, 0);
+        if (parseLogLine(line, row)) the_data.push_back(row);
     }
 
     return the_data;
+}
+
+std::vector<SingleInstantBatteryState> read_from_log_file_vector(const char* filename)
+{
+    std::uintmax_t newOffset = 0;
+    return readLogRowsFrom(filename, 0, newOffset);
 }
 
 bool readFirstTimestamp(const char* filename, Timestamp& timestamp)
