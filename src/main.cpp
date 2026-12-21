@@ -23,6 +23,7 @@
 #include "stats.h"
 #include "date_format.h"
 #include "estimate.h"
+#include "cpu_usage.h"
 
 namespace {
 
@@ -31,8 +32,8 @@ namespace {
     constexpr int WINDOW_HEIGHT = 360;
 
     constexpr ImVec2 BATTERY_PANEL_POS  {0, 0};
-    constexpr ImVec2 BATTERY_PANEL_SIZE {480, 80};
-    constexpr float  PLOT_PANEL_TOP     = 80;
+    constexpr ImVec2 BATTERY_PANEL_SIZE {480, 100};
+    constexpr float  PLOT_PANEL_TOP     = 100;
     constexpr float  PLOT_PANEL_MARGIN  = 0;   // bottom margin
 
     constexpr ImGuiWindowFlags PANEL_FLAGS=
@@ -162,11 +163,16 @@ namespace {
     }
 
     /* Draws the battery readout and bar. */
-    void batterySection(const BatteryInfo& battery, const LiveEstimate& estimate)
+    void batterySection(const BatteryInfo& battery, const LiveEstimate& estimate,
+                        int cpuUsage)
     {
         ImGui::Text("Battery capacity : %d%%", battery.percentage);
         ImGui::Text("%s", battery.remaining.c_str());
         ImGui::TextUnformatted(formatEstimate(estimate).c_str());
+        if (cpuUsage >= 0)
+            ImGui::Text("CPU usage: %d%%", cpuUsage);
+        else
+            ImGui::TextUnformatted("CPU usage: N/A");
 
         drawBattery
         (
@@ -741,7 +747,7 @@ namespace {
     }
 
     /* Submit this after the plot so the window stays on top of it. */
-    void statsSection(AppState& app)
+    void statsSection(AppState& app, int cpuUsage)
     {
         // Pick up the background result when it is ready.
         if (app.statsPending && app.pendingStats.valid() &&
@@ -753,7 +759,7 @@ namespace {
 
         if (!app.showStats) return;
 
-        ImGui::SetNextWindowSize(ImVec2(300, 220), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(300, 260), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Stats", &app.showStats))
         {
             if (app.statsPending)
@@ -781,6 +787,19 @@ namespace {
                     ImGui::TextUnformatted("Average discharge rate: N/A");
                     ImGui::TextUnformatted("Average battery life: N/A");
                 }
+
+                if (app.stats.hasCpuUsage)
+                    ImGui::Text(
+                        "Average CPU usage: %.1f%%",
+                        app.stats.averageCpuUsagePercent
+                    );
+                else
+                    ImGui::TextUnformatted("Average CPU usage: N/A");
+
+                if (cpuUsage >= 0)
+                    ImGui::Text("Current CPU usage: %d%%", cpuUsage);
+                else
+                    ImGui::TextUnformatted("Current CPU usage: N/A");
 
                 ImGui::Text(
                     "Time on battery: %s",
@@ -903,6 +922,10 @@ namespace {
         int frameCount = 0;
 
         BatteryInfo battery = readBattery();
+        // CPU usage is measured between two reads, so the first value is
+        // unknown (-1) until the next read.
+        CpuUsageTracker cpuTracker;
+        int cpuUsage = cpuTracker.sample();
         Uint64 lastBatteryRead = SDL_GetTicks();
 
         while (pumpEvents())
@@ -914,6 +937,7 @@ namespace {
             if (frameStart - lastBatteryRead >= BATTERY_READ_INTERVAL_MS)
             {
                 battery = readBattery();
+                cpuUsage = cpuTracker.sample();
                 lastBatteryRead = frameStart;
             }
             refreshTodayLog(app);
@@ -924,7 +948,7 @@ namespace {
                 BATTERY_PANEL_POS,
                 BATTERY_PANEL_SIZE
             );
-            batterySection(battery, app.estimate);
+            batterySection(battery, app.estimate, cpuUsage);
             statsButtonSection(app);
             daySelectorSection(app);
             ImGui::End();
@@ -932,7 +956,7 @@ namespace {
             plotPanelSection(app, io);
 
             if (app.showAllLogs) moreRecordsSection(app);
-            statsSection(app);
+            statsSection(app, cpuUsage);
 
             renderFrame(renderer);
             logBattery(logFile, ++frameCount, battery);

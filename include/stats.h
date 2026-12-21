@@ -11,6 +11,8 @@ struct BatteryStats
     bool hasBatteryLife = false;
     double averageDischargeRatePerHour = 0.0;    // average decrease rate on battery, % per hour
     double averageBatteryLifeSeconds = 0.0;      // time to drop 100% at the average rate
+    bool hasCpuUsage = false;
+    double averageCpuUsagePercent = 0.0;        // mean CPU usage over valid rows, %
     double onBatterySeconds = 0.0;
     double pluggedSeconds = 0.0;
     bool hasStartTime = false;

@@ -53,6 +53,8 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
 
     double totalHours = 0.0;
     int totalDecrease = 0;
+    long long cpuSum = 0;
+    std::size_t cpuCount = 0;
 
     for (const std::string& path : logPaths)
     {
@@ -72,6 +74,13 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
             {
                 stats.startTime = time;
                 stats.hasStartTime = true;
+            }
+
+            const int cpu = row.getCpuUsage();
+            if (cpu >= 0 && cpu <= 100)
+            {
+                cpuSum += cpu;
+                ++cpuCount;
             }
 
             const int power = row.getPowerStatus();
@@ -135,6 +144,12 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
         stats.hasBatteryLife = true;
         stats.averageDischargeRatePerHour = static_cast<double>(totalDecrease) / totalHours;
         stats.averageBatteryLifeSeconds = 3600.0 * 100.0 / stats.averageDischargeRatePerHour;
+    }
+
+    if (cpuCount > 0)
+    {
+        stats.hasCpuUsage = true;
+        stats.averageCpuUsagePercent = static_cast<double>(cpuSum) / static_cast<double>(cpuCount);
     }
 
     return stats;
