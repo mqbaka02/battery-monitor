@@ -5,6 +5,7 @@
 #include <vector>
 #include "read_logs.h"
 #include <ctime>
+#include <limits>
 
 int SingleInstantBatteryState::getBatteryStatus() const{
     return batteryStatus;
@@ -14,6 +15,9 @@ int SingleInstantBatteryState::getPowerStatus() const{
 }
 int SingleInstantBatteryState::getRemainingTime() const{
     return remainingTime;
+}
+int SingleInstantBatteryState::getCpuUsage() const{
+    return cpuUsage;
 }
 
 Timestamp SingleInstantBatteryState::getTimeStamp() const{
@@ -34,7 +38,7 @@ void SingleInstantBatteryState::setTimeStamp(Timestamp arg){
     timestamp= arg;
 }
 
-SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year){
+SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year, int cpuPercent){
     Timestamp the_timestamp= {
         hours, minutes, seconds, day, month, year
     };
@@ -42,6 +46,7 @@ SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, i
     batteryStatus= bStatus;
     powerStatus= pStatus;
     remainingTime= rTime;
+    cpuUsage= cpuPercent;
     //
 }
 
@@ -93,6 +98,15 @@ namespace {
             return false;
         }
 
+        // The tenth field is the CPU usage in percent. Older rows do not have
+        // it, so a missing or invalid value stays unknown (-1).
+        int cpuUsage = -1;
+        char cpuComma = 0;
+        int cpuPercent = -1;
+        if (stream >> cpuComma >> cpuPercent &&
+            cpuComma == ',' && cpuPercent >= 0 && cpuPercent <= 100)
+            cpuUsage = cpuPercent;
+
         row = SingleInstantBatteryState(
             batteryStatus,
             powerStatus,
@@ -102,7 +116,8 @@ namespace {
             seconds,
             day,
             month,
-            year
+            year,
+            cpuUsage
         );
         return true;
     }
@@ -226,11 +241,15 @@ PlotSeries getXY(const std::vector<SingleInstantBatteryState>& data)
     result.x.reserve(data.size());
     result.y.reserve(data.size());
     result.power.reserve(data.size());
+    result.cpu.reserve(data.size());
 
     for (const auto& item : data) {
         result.x.push_back(getEpochFromTimeStamp(item.getTimeStamp()));
         result.y.push_back(item.getBatteryStatus());
         result.power.push_back(item.getPowerStatus());
+        const int cpu = item.getCpuUsage();
+        result.cpu.push_back(cpu >= 0 ? static_cast<double>(cpu)
+                                      : std::numeric_limits<double>::quiet_NaN());
     }
     return result;
 }

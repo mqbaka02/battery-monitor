@@ -25,6 +25,7 @@ struct PlotSeries {
     std::vector<double> x;
     std::vector<double> y;
     std::vector<int> power;
+    std::vector<double> cpu; // CPU usage in percent, NaN when unknown
 };
 
 
@@ -34,14 +35,16 @@ class SingleInstantBatteryState {
     int batteryStatus;
     int powerStatus; //charging, discharging, fully charged
     int remainingTime; // In seconds (SDL_GetPowerInfo), -1 when unknown
+    int cpuUsage; // CPU usage in percent, -1 when unknown
     Timestamp timestamp;
 
 
     public:
-    SingleInstantBatteryState(int batteryStatus, int powerStatus, int remainingTime, int hours, int minutes, int secconds, int day, int month, int year);
+    SingleInstantBatteryState(int batteryStatus, int powerStatus, int remainingTime, int hours, int minutes, int secconds, int day, int month, int year, int cpuPercent = -1);
     int getBatteryStatus() const;
     int getPowerStatus() const;
     int getRemainingTime() const;
+    int getCpuUsage() const;
     Timestamp getTimeStamp() const;
 
     void setBatteryStatus(int arg);

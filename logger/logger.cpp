@@ -1,4 +1,5 @@
 #include "../include/hours.h"
+#include "../include/cpu_usage.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_power.h>
@@ -146,13 +147,18 @@ int main() {
 	const BatterySnapshot first = getBatterySnapshot();
 	int old_power_state = first.powerState;
 
+	// CPU usage is measured between two log writes. The first row has no
+	// previous sample, so its CPU usage is unknown (-1).
+	CpuUsageTracker cpuUsage;
+	const int firstCpu = cpuUsage.sample();
+
 	// print once at start
-	fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
+	fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, firstCpu);
 
 	fflush(recorded_data);
 	fclose(recorded_data);
 
-	if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
+	if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, firstCpu);
 
 	while (running)
 	{
@@ -195,6 +201,8 @@ int main() {
 			// Record when the battery is not full, or when the state just changed.
 			if (current.powerState != POWER_CHARGED || state_changed)
 			{
+				const int cpuPercent = cpuUsage.sample();
+
 				FILE *recorded_data = fopen(filename, "a");
 				if (recorded_data == NULL) {
 					if (debug) printf("Can't open file in append mode");
@@ -202,18 +210,19 @@ int main() {
 				}
 
 				// write in the file
-				fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d\n",
+				fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n",
 						current.percentage, current.powerState, current.remainingSeconds,
 						timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec,
 						timeinfo->tm_mday, timeinfo->tm_mon + 1,
-						1900 + timeinfo->tm_year);
+						1900 + timeinfo->tm_year, cpuPercent);
 				// force the writing immediately by flushing the buffer
 				fflush(recorded_data);
 				fclose(recorded_data);
 
 				// print on the command line for debugging
-				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year);
-				// format: percentage, state, remaining, hh, mm, ss, dd, MM, yy
+				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, cpuPercent);
+				// format: percentage, state, remaining, hh, mm, ss, dd, MM, yyyy, cpu percent
+				// cpu percent is -1 when unknown
 				// remaining is in seconds (SDL_GetPowerInfo), -1 when unknown
 			}
 

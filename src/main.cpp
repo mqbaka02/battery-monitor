@@ -5,6 +5,7 @@
 #include <implot.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -276,6 +277,23 @@ namespace {
             ImPlot::SetNextLineStyle(ImVec4(1, 1, 1, 1), 2.0f);
             ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 3.0f, ImVec4(1, 1, 1, 1), -1.0f);
             ImPlot::PlotLine("Battery %", series.x.data(), series.y.data(), n);
+        }
+
+        // CPU usage line, in another color. It is a plain line (stroke only,
+        // no fill). Unknown values are NaN, so the line shows a gap there.
+        bool hasCpu = false;
+        for (double value : series.cpu)
+        {
+            if (std::isfinite(value))
+            {
+                hasCpu = true;
+                break;
+            }
+        }
+        if (n > 0 && hasCpu && static_cast<int>(series.cpu.size()) == n)
+        {
+            ImPlot::SetNextLineStyle(ImVec4(1.0f, 0.65f, 0.15f, 1.0f), 1.5f);
+            ImPlot::PlotLine("CPU %", series.x.data(), series.cpu.data(), n);
         }
 
         ImPlot::EndPlot();
