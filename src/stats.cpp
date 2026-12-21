@@ -4,6 +4,10 @@
 
 namespace {
 
+    /* A longer gap between two rows is a sleep gap. It is not counted as
+       streak time and it starts a new streak. The logger writes every 30 s. */
+    constexpr double MAX_STREAK_GAP_SECONDS = 120.0;
+
     bool isValidPercentage(int percentage)
     {
         return percentage >= 0 && percentage <= 100;
@@ -19,24 +23,25 @@ namespace {
     struct Streak
     {
         bool active = false;
-        double startTime = 0.0;
         double lastTime = 0.0;
-        int startPercentage = 0;
         int lastPercentage = 0;
+        double hours = 0.0; // streak time, without sleep gaps
+        int decrease = 0;   // percentage points dropped in the streak
     };
 
-    /* Adds the decrease rate of one streak, in % per hour. Streaks without a
-       decrease or without elapsed time are ignored. */
-    void addStreakRate(const Streak& streak, double& rateSum, std::size_t& rateCount)
+    /* Adds a streak to the totals. The totals are weighted by streak time:
+       final rate = total decrease / total hours. A short streak that drops
+       1% adds only a small amount of time, so it does not skew the rate. */
+    void endStreak(Streak& streak, double& totalHours, int& totalDecrease)
     {
         if (!streak.active) return;
 
-        const double hours = (streak.lastTime - streak.startTime) / 3600.0;
-        const int decrease = streak.startPercentage - streak.lastPercentage;
-        if (hours <= 0.0 || decrease <= 0) return;
-
-        rateSum += static_cast<double>(decrease) / hours;
-        rateCount++;
+        if (streak.hours > 0.0 && streak.decrease > 0)
+        {
+            totalHours += streak.hours;
+            totalDecrease += streak.decrease;
+        }
+        streak = Streak{};
     }
 
 } // namespace
@@ -46,8 +51,8 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
     BatteryStats stats;
     stats.logCount = logPaths.size();
 
-    double rateSum = 0.0;
-    std::size_t rateCount = 0;
+    double totalHours = 0.0;
+    int totalDecrease = 0;
 
     for (const std::string& path : logPaths)
     {
@@ -74,19 +79,28 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
 
             if (power == POWER_ON_BATTERY && isValidPercentage(percentage) && isValidEpoch(time))
             {
-                if (!streak.active || time < streak.lastTime)
+                const bool sameStreak = streak.active &&
+                                        time >= streak.lastTime &&
+                                        time - streak.lastTime <= MAX_STREAK_GAP_SECONDS;
+
+                if (sameStreak)
                 {
-                    // Start a new streak. Rows that go back in time break the old one.
-                    addStreakRate(streak, rateSum, rateCount);
-                    streak = Streak{};
-                    streak.active = true;
-                    streak.startTime = time;
+                    const double delta = time - streak.lastTime;
+                    streak.hours += delta / 3600.0;
+
+                    const int drop = streak.lastPercentage - percentage;
+                    if (drop > 0) streak.decrease += drop;
+
                     streak.lastTime = time;
-                    streak.startPercentage = percentage;
                     streak.lastPercentage = percentage;
                 }
                 else
                 {
+                    // Start a new streak. Rows that go back in time and long
+                    // sleep gaps break the old one.
+                    endStreak(streak, totalHours, totalDecrease);
+                    streak = Streak{};
+                    streak.active = true;
                     streak.lastTime = time;
                     streak.lastPercentage = percentage;
                 }
@@ -94,8 +108,7 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
             else
             {
                 // Plugged back in, unknown state, or invalid row ends the streak.
-                addStreakRate(streak, rateSum, rateCount);
-                streak = Streak{};
+                endStreak(streak, totalHours, totalDecrease);
             }
 
             if (i == 0) continue;
@@ -114,15 +127,14 @@ BatteryStats computeStats(const std::vector<std::string>& logPaths)
 
         // The last streak can end at the end of the file (for example a
         // discharge that runs until the system shuts down).
-        addStreakRate(streak, rateSum, rateCount);
+        endStreak(streak, totalHours, totalDecrease);
     }
 
-    if (rateCount > 0)
+    if (totalHours > 0.0 && totalDecrease > 0)
     {
         stats.hasBatteryLife = true;
-        stats.averageDischargeRatePerHour = rateSum / static_cast<double>(rateCount);
-        if (stats.averageDischargeRatePerHour > 0.0)
-            stats.averageBatteryLifeSeconds = 3600.0 * 100.0 / stats.averageDischargeRatePerHour;
+        stats.averageDischargeRatePerHour = static_cast<double>(totalDecrease) / totalHours;
+        stats.averageBatteryLifeSeconds = 3600.0 * 100.0 / stats.averageDischargeRatePerHour;
     }
 
     return stats;
