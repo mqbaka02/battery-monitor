@@ -68,8 +68,17 @@ namespace {
     constexpr ImU32 COL_RED   = IM_COL32(255, 55, 55, 255);
     constexpr ImU32 COL_WHITE = IM_COL32(255, 255, 255, 255);
 
-    /*Thickness of the Wi-Fi and Bluetooth plot lines, in pixels*/
+    /*Thickness of the Wi-Fi and Bluetooth plot lines and size of their dots, in pixels*/
     constexpr float RADIO_LINE_THICKNESS = 5.0f;
+    constexpr float RADIO_DOT_SIZE       = 4.0f;
+
+    /*Thickness of the CPU and RAM plot lines, in pixels*/
+    constexpr float CPU_LINE_THICKNESS = 1.5f;
+    constexpr float RAM_LINE_THICKNESS = 1.5f;
+
+    /*Thickness of the battery plot line and size of its dots, in pixels*/
+    constexpr float BATTERY_LINE_THICKNESS = 2.0f;
+    constexpr float BATTERY_DOT_SIZE       = 3.0f;
 
     /*Time interval for logging*/
     constexpr int LOG_EVERY_N_FRAMES = 60;
@@ -469,18 +478,18 @@ namespace {
         }
         if (!line.dotX.empty())
         {
-            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 4.0f, color, -1.0f);
+            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, RADIO_DOT_SIZE, color, -1.0f);
             ImPlot::PlotScatter(dotLabel, line.dotX.data(), line.dotY.data(),
                                 static_cast<int>(line.dotX.size()));
         }
     }
 
-    /* Replaces unknown CPU values (NaN) so the CPU line is continuous. Known
-       values on both sides are joined by a straight line. When only one side
-       has known values, the line stays level from or to that value. */
-    std::vector<double> fillCpuGaps(const std::vector<double>& cpu)
+    /* Replaces unknown values (NaN) so the CPU and RAM lines are continuous.
+       Known values on both sides are joined by a straight line. When only one
+       side has known values, the line stays level from or to that value. */
+    std::vector<double> fillGaps(const std::vector<double>& values)
     {
-        std::vector<double> filled = cpu;
+        std::vector<double> filled = values;
         const size_t n = filled.size();
         size_t first = n;
         size_t last = n;
@@ -513,6 +522,30 @@ namespace {
             previous = i;
         }
         return filled;
+    }
+
+    /* Draws a line for values that can be unknown (NaN). Unknown values are
+       filled so the line stays continuous. When there is no data, an empty
+       item keeps the legend entry. */
+    void plotFilledLine(const char* label, const std::vector<double>& x,
+                        const std::vector<double>& values,
+                        const ImVec4& color, float thickness)
+    {
+        const int n = static_cast<int>(x.size());
+        const std::vector<double> filled =
+            n > 0 && static_cast<int>(values.size()) == n
+                ? fillGaps(values)
+                : std::vector<double>{};
+        if (!filled.empty())
+        {
+            ImPlot::SetNextLineStyle(color, thickness);
+            ImPlot::PlotLine(label, x.data(), filled.data(), n);
+        }
+        else
+        {
+            const double gap = std::numeric_limits<double>::quiet_NaN();
+            ImPlot::PlotLine(label, &gap, &gap, 1);
+        }
     }
 
     void plotSection_(const PlotSeries& series, const std::vector<Segment>& segments, bool& fitXAxis)
@@ -565,27 +598,19 @@ namespace {
 
         if (n > 0)
         {
-            ImPlot::SetNextLineStyle(ImVec4(1, 1, 1, 1), 2.0f);
-            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, 3.0f, ImVec4(1, 1, 1, 1), -1.0f);
+            ImPlot::SetNextLineStyle(ImVec4(1, 1, 1, 1), BATTERY_LINE_THICKNESS);
+            ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle, BATTERY_DOT_SIZE,
+                                       ImVec4(1, 1, 1, 1), -1.0f);
             ImPlot::PlotLine("Battery %", series.x.data(), series.y.data(), n);
         }
 
-        // CPU usage line, in another color. It is a plain line (stroke only,
-        // no fill). Unknown values are filled so the line stays continuous.
-        const std::vector<double> cpu = n > 0 && static_cast<int>(series.cpu.size()) == n
-            ? fillCpuGaps(series.cpu)
-            : std::vector<double>{};
-        if (!cpu.empty())
-        {
-            ImPlot::SetNextLineStyle(ImVec4(1.0f, 0.65f, 0.15f, 1.0f), 1.5f);
-            ImPlot::PlotLine("CPU %", series.x.data(), cpu.data(), n);
-        }
-        else
-        {
-            // No CPU data in this log. Keep the legend entry.
-            const double gap = std::numeric_limits<double>::quiet_NaN();
-            ImPlot::PlotLine("CPU %", &gap, &gap, 1);
-        }
+        // CPU and RAM usage lines, in other colors. They are plain lines
+        // (stroke only, no fill). Unknown values are filled so the lines stay
+        // continuous.
+        plotFilledLine("CPU %", series.x, series.cpu,
+                       ImVec4(1.0f, 0.65f, 0.15f, 1.0f), CPU_LINE_THICKNESS);
+        plotFilledLine("RAM %", series.x, series.ram,
+                       ImVec4(0.20f, 0.85f, 0.65f, 1.0f), RAM_LINE_THICKNESS);
 
         // Wi-Fi is drawn at 40% and Bluetooth at 20% on the y axis.
         // A horizontal line covers each period when the service is on.

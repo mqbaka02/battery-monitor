@@ -28,6 +28,7 @@ struct PlotSeries {
     std::vector<double> cpu; // CPU usage in percent, NaN when unknown
     std::vector<int> wifi; // Wi-Fi state: 1 on, 0 off, -1 when unknown
     std::vector<int> bluetooth; // Bluetooth state: 1 on, 0 off, -1 when unknown
+    std::vector<double> ram; // RAM usage in percent, NaN when unknown
 };
 
 
@@ -40,17 +41,19 @@ class SingleInstantBatteryState {
     int cpuUsage; // CPU usage in percent, -1 when unknown
     int wifiStatus; // Wi-Fi state: 1 on, 0 off, -1 when unknown
     int bluetoothStatus; // Bluetooth state: 1 on, 0 off, -1 when unknown
+    int ramUsage; // RAM usage in percent, -1 when unknown
     Timestamp timestamp;
 
 
     public:
-    SingleInstantBatteryState(int batteryStatus, int powerStatus, int remainingTime, int hours, int minutes, int secconds, int day, int month, int year, int cpuPercent = -1, int wifiState = -1, int bluetoothState = -1);
+    SingleInstantBatteryState(int batteryStatus, int powerStatus, int remainingTime, int hours, int minutes, int secconds, int day, int month, int year, int cpuPercent = -1, int wifiState = -1, int bluetoothState = -1, int ramPercent = -1);
     int getBatteryStatus() const;
     int getPowerStatus() const;
     int getRemainingTime() const;
     int getCpuUsage() const;
     int getWifiStatus() const;
     int getBluetoothStatus() const;
+    int getRamUsage() const;
     Timestamp getTimeStamp() const;
 
     void setBatteryStatus(int arg);

@@ -25,6 +25,9 @@ int SingleInstantBatteryState::getWifiStatus() const{
 int SingleInstantBatteryState::getBluetoothStatus() const{
     return bluetoothStatus;
 }
+int SingleInstantBatteryState::getRamUsage() const{
+    return ramUsage;
+}
 
 Timestamp SingleInstantBatteryState::getTimeStamp() const{
     return timestamp;
@@ -44,7 +47,7 @@ void SingleInstantBatteryState::setTimeStamp(Timestamp arg){
     timestamp= arg;
 }
 
-SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year, int cpuPercent, int wifiState, int bluetoothState){
+SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, int rTime, int hours, int minutes, int seconds, int day, int month, int year, int cpuPercent, int wifiState, int bluetoothState, int ramPercent){
     Timestamp the_timestamp= {
         hours, minutes, seconds, day, month, year
     };
@@ -55,6 +58,7 @@ SingleInstantBatteryState::SingleInstantBatteryState(int bStatus, int pStatus, i
     cpuUsage= cpuPercent;
     wifiStatus= wifiState;
     bluetoothStatus= bluetoothState;
+    ramUsage= ramPercent;
     //
 }
 
@@ -119,12 +123,14 @@ namespace {
 
         // The tenth field is the CPU usage in percent. Older rows do not have
         // it, so a missing or invalid value stays unknown (-1). The eleventh
-        // field is the Wi-Fi state and the twelfth is the Bluetooth state.
-        // Each one is only read when the field before it is there. They are
-        // 1 for on, 0 for off and -1 for unknown.
+        // field is the Wi-Fi state, the twelfth is the Bluetooth state and the
+        // thirteenth is the RAM usage in percent. Each one is only read when
+        // the field before it is there. States are 1 for on, 0 for off and -1
+        // for unknown. RAM usage is 0..100 or -1 for unknown.
         int cpuUsage = -1;
         int wifiStatus = -1;
         int bluetoothStatus = -1;
+        int ramUsage = -1;
         int field = 0;
         if (readOptionalField(stream, field))
         {
@@ -137,6 +143,11 @@ namespace {
                 if (readOptionalField(stream, field))
                 {
                     if (field == 0 || field == 1) bluetoothStatus = field;
+
+                    if (readOptionalField(stream, field))
+                    {
+                        if (field >= 0 && field <= 100) ramUsage = field;
+                    }
                 }
             }
         }
@@ -153,7 +164,8 @@ namespace {
             year,
             cpuUsage,
             wifiStatus,
-            bluetoothStatus
+            bluetoothStatus,
+            ramUsage
         );
         return true;
     }
@@ -280,6 +292,7 @@ PlotSeries getXY(const std::vector<SingleInstantBatteryState>& data)
     result.cpu.reserve(data.size());
     result.wifi.reserve(data.size());
     result.bluetooth.reserve(data.size());
+    result.ram.reserve(data.size());
 
     for (const auto& item : data) {
         result.x.push_back(getEpochFromTimeStamp(item.getTimeStamp()));
@@ -290,6 +303,9 @@ PlotSeries getXY(const std::vector<SingleInstantBatteryState>& data)
                                       : std::numeric_limits<double>::quiet_NaN());
         result.wifi.push_back(item.getWifiStatus());
         result.bluetooth.push_back(item.getBluetoothStatus());
+        const int ram = item.getRamUsage();
+        result.ram.push_back(ram >= 0 ? static_cast<double>(ram)
+                                      : std::numeric_limits<double>::quiet_NaN());
     }
     return result;
 }
