@@ -28,6 +28,7 @@
 #include "cpu_usage.h"
 #include "wifi_status.h"
 #include "bluetooth_status.h"
+#include "ram_usage.h"
 
 namespace {
 
@@ -42,7 +43,8 @@ namespace {
     /*The battery panel has two text columns and a bar below them.*/
     constexpr float  PANEL_PADDING    = 8.0f; // padding around the panel content
     constexpr float  INFO_START_Y     = 8.0f;
-    constexpr int    INFO_LINE_COUNT  = 3;    // three text lines per column
+    constexpr int    INFO_LEFT_LINES  = 3;    // capacity, remaining, estimate
+    constexpr int    INFO_RIGHT_LINES = 4;    // CPU, RAM, Wi-Fi, Bluetooth
     constexpr float  INFO_COLUMN_GAP  = 24.0f; // space between the two text columns
     constexpr float  BAR_TOP_GAP      = 8.0f; // space between the texts and the battery bar
 
@@ -205,6 +207,7 @@ namespace {
         std::string remaining;
         std::string estimate;
         std::string cpu;
+        std::string ram;
         std::string wifi;
         std::string bluetooth;
         float leftWidth;
@@ -212,7 +215,7 @@ namespace {
     };
 
     BatteryTexts buildBatteryTexts(const BatteryInfo& battery, const LiveEstimate& estimate,
-                                   int cpuUsage, int wifiState, int bluetoothState)
+                                   int cpuUsage, int ramUsage, int wifiState, int bluetoothState)
     {
         BatteryTexts texts;
         char buffer[128];
@@ -227,6 +230,12 @@ namespace {
         else
             std::snprintf(buffer, sizeof(buffer), "CPU usage: N/A");
         texts.cpu = buffer;
+
+        if (ramUsage >= 0)
+            std::snprintf(buffer, sizeof(buffer), "RAM usage: %d%%", ramUsage);
+        else
+            std::snprintf(buffer, sizeof(buffer), "RAM usage: N/A");
+        texts.ram = buffer;
 
         std::snprintf(buffer, sizeof(buffer), "Wi-Fi: %s", serviceStateLabel(wifiState));
         texts.wifi = buffer;
@@ -248,8 +257,12 @@ namespace {
             ImGui::CalcTextSize(texts.cpu.c_str()).x,
             std::max
             (
-                ImGui::CalcTextSize(texts.wifi.c_str()).x,
-                ImGui::CalcTextSize(texts.bluetooth.c_str()).x
+                ImGui::CalcTextSize(texts.ram.c_str()).x,
+                std::max
+                (
+                    ImGui::CalcTextSize(texts.wifi.c_str()).x,
+                    ImGui::CalcTextSize(texts.bluetooth.c_str()).x
+                )
             )
         );
         return texts;
@@ -272,7 +285,6 @@ namespace {
         const float lineHeight = ImGui::GetTextLineHeight();
         const float lineStep   = ImGui::GetTextLineHeightWithSpacing();
         const float frameHeight = ImGui::GetFrameHeight();
-        const float textBlockHeight = (INFO_LINE_COUNT - 1) * lineStep + lineHeight;
         const float contentRight = BATTERY_PANEL_WIDTH - PANEL_PADDING;
 
         // The Stats button and day selector sit at the top right.
@@ -284,7 +296,7 @@ namespace {
         const float textStartY = leftX + leftWidth > controlsLeft
             ? controlsBottom + INFO_COLUMN_GAP
             : INFO_START_Y;
-        const float leftBottom = textStartY + textBlockHeight;
+        const float leftBottom = textStartY + (INFO_LEFT_LINES - 1) * lineStep + lineHeight;
 
         // Place the right column after the left column when both fit.
         float rightX = leftX + leftWidth + INFO_COLUMN_GAP;
@@ -301,7 +313,7 @@ namespace {
             rightY = controlsBottom + INFO_COLUMN_GAP;
         }
 
-        const float rightBottom = rightY + textBlockHeight;
+        const float rightBottom = rightY + (INFO_RIGHT_LINES - 1) * lineStep + lineHeight;
         const float barY = std::max(leftBottom, rightBottom) + BAR_TOP_GAP;
         const float barHeight = BATTERY_HEIGHT + 2 * BATTERY_BORDER;
         return { leftX, textStartY, rightX, rightY, barY, barY + barHeight + PANEL_PADDING };
@@ -331,9 +343,9 @@ namespace {
         textColumn(layout.leftX, layout.leftY,
                    { texts.capacity.c_str(), texts.remaining.c_str(), texts.estimate.c_str() });
 
-        // Right column: CPU, Wi-Fi and Bluetooth states.
+        // Right column: CPU and RAM usage, Wi-Fi and Bluetooth states.
         textColumn(layout.rightX, layout.rightY,
-                   { texts.cpu.c_str(), texts.wifi.c_str(), texts.bluetooth.c_str() });
+                   { texts.cpu.c_str(), texts.ram.c_str(), texts.wifi.c_str(), texts.bluetooth.c_str() });
 
         // Battery bar across the bottom of the panel.
         ImGui::SetCursorPos(ImVec2(layout.leftX, layout.barY));
@@ -1266,6 +1278,7 @@ namespace {
         // unknown (-1) until the next read.
         CpuUsageTracker cpuTracker;
         int cpuUsage = cpuTracker.sample();
+        int ramUsage = readRamUsage();
         int wifiState = readWifiStatus();
         int bluetoothState = readBluetoothStatus();
         Uint64 lastBatteryRead = SDL_GetTicks();
@@ -1280,6 +1293,7 @@ namespace {
             {
                 battery = readBattery();
                 cpuUsage = cpuTracker.sample();
+                ramUsage = readRamUsage();
                 wifiState = readWifiStatus();
                 bluetoothState = readBluetoothStatus();
                 lastBatteryRead = frameStart;
@@ -1288,7 +1302,7 @@ namespace {
 
             // Recompute the panel and plot sizes from the current text size.
             const BatteryTexts texts = buildBatteryTexts(
-                battery, app.estimate, cpuUsage, wifiState, bluetoothState);
+                battery, app.estimate, cpuUsage, ramUsage, wifiState, bluetoothState);
             const BatteryLayout layout = computeBatteryLayout(texts.leftWidth, texts.rightWidth);
             beginPanel
             (
