@@ -399,12 +399,11 @@ namespace {
     {
         ServiceLine result;
         const size_t n = x.size();
-        if (status.size() != n) return result;
+        if (n == 0 || status.size() != n) return result;
 
         const double gap = std::numeric_limits<double>::quiet_NaN();
         int previous = -2; // no previous row yet
         bool running = false;
-        double runStartX = 0.0;
 
         for (size_t i = 0; i < n; ++i)
         {
@@ -414,10 +413,10 @@ namespace {
 
             if (running)
             {
+                // Close the on line at the first row where the service is
+                // no longer on.
                 result.lineX.push_back(x[i]);
                 result.lineY.push_back(onLevel);
-                result.dotX.push_back(x[i]);
-                result.dotY.push_back(onLevel);
                 result.lineX.push_back(gap);
                 result.lineY.push_back(gap);
                 running = false;
@@ -426,13 +425,13 @@ namespace {
             if (state == 1)
             {
                 running = true;
-                runStartX = x[i];
                 result.lineX.push_back(x[i]);
                 result.lineY.push_back(onLevel);
-                result.dotX.push_back(x[i]);
-                result.dotY.push_back(onLevel);
             }
-            else if (state == 0)
+
+            // A dot marks a state change. The first row is the starting
+            // state, not a change, so an off service has no dot at the start.
+            if (previous != -2)
             {
                 result.dotX.push_back(x[i]);
                 result.dotY.push_back(onLevel);
@@ -445,11 +444,6 @@ namespace {
             // The service is still on at the last row.
             result.lineX.push_back(x.back());
             result.lineY.push_back(onLevel);
-            if (x.back() != runStartX)
-            {
-                result.dotX.push_back(x.back());
-                result.dotY.push_back(onLevel);
-            }
         }
         return result;
     }
@@ -476,6 +470,46 @@ namespace {
             ImPlot::PlotScatter(dotLabel, line.dotX.data(), line.dotY.data(),
                                 static_cast<int>(line.dotX.size()));
         }
+    }
+
+    /* Replaces unknown CPU values (NaN) so the CPU line is continuous. Known
+       values on both sides are joined by a straight line. When only one side
+       has known values, the line stays level from or to that value. */
+    std::vector<double> fillCpuGaps(const std::vector<double>& cpu)
+    {
+        std::vector<double> filled = cpu;
+        const size_t n = filled.size();
+        size_t first = n;
+        size_t last = n;
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (!std::isfinite(filled[i])) continue;
+            if (first == n) first = i;
+            last = i;
+        }
+        if (first == n) return {}; // no known value
+
+        for (size_t i = 0; i < first; ++i) filled[i] = filled[first];
+        for (size_t i = last + 1; i < n; ++i) filled[i] = filled[last];
+
+        size_t previous = first;
+        for (size_t i = first + 1; i <= last; ++i)
+        {
+            if (!std::isfinite(filled[i])) continue;
+            if (i - previous > 1)
+            {
+                const double startValue = filled[previous];
+                const double endValue = filled[i];
+                const double span = static_cast<double>(i - previous);
+                for (size_t j = previous + 1; j < i; ++j)
+                {
+                    const double t = static_cast<double>(j - previous) / span;
+                    filled[j] = startValue + (endValue - startValue) * t;
+                }
+            }
+            previous = i;
+        }
+        return filled;
     }
 
     void plotSection_(const PlotSeries& series, const std::vector<Segment>& segments, bool& fitXAxis)
@@ -534,20 +568,14 @@ namespace {
         }
 
         // CPU usage line, in another color. It is a plain line (stroke only,
-        // no fill). Unknown values are NaN, so the line shows a gap there.
-        bool hasCpu = false;
-        for (double value : series.cpu)
-        {
-            if (std::isfinite(value))
-            {
-                hasCpu = true;
-                break;
-            }
-        }
-        if (n > 0 && hasCpu && static_cast<int>(series.cpu.size()) == n)
+        // no fill). Unknown values are filled so the line stays continuous.
+        const std::vector<double> cpu = n > 0 && static_cast<int>(series.cpu.size()) == n
+            ? fillCpuGaps(series.cpu)
+            : std::vector<double>{};
+        if (!cpu.empty())
         {
             ImPlot::SetNextLineStyle(ImVec4(1.0f, 0.65f, 0.15f, 1.0f), 1.5f);
-            ImPlot::PlotLine("CPU %", series.x.data(), series.cpu.data(), n);
+            ImPlot::PlotLine("CPU %", series.x.data(), cpu.data(), n);
         }
         else
         {
