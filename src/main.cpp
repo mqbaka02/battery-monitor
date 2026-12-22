@@ -69,7 +69,7 @@ namespace {
     constexpr ImU32 COL_WHITE = IM_COL32(255, 255, 255, 255);
 
     /*Thickness of the Wi-Fi and Bluetooth plot lines, in pixels*/
-    constexpr float RADIO_LINE_THICKNESS = 3.0f;
+    constexpr float RADIO_LINE_THICKNESS = 5.0f;
 
     /*Time interval for logging*/
     constexpr int LOG_EVERY_N_FRAMES = 60;
