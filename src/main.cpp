@@ -12,6 +12,7 @@
 #include <ctime>
 #include <filesystem>
 #include <future>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -294,21 +295,33 @@ namespace {
         return { leftX, textStartY, rightX, rightY, barY, barY + barHeight + PANEL_PADDING };
     }
 
+    /* ImGui lays out items line by line: after each text, ItemSize() moves the
+       cursor to the start of the next line and resets the cursor X to the
+       window content edge. Set the position again for every text, so each
+       text stays in its column. */
+    void textColumn(float x, float y, std::initializer_list<const char*> lines)
+    {
+        const float lineStep = ImGui::GetTextLineHeightWithSpacing();
+        int line = 0;
+        for (const char* text : lines)
+        {
+            ImGui::SetCursorPos(ImVec2(x, y + line * lineStep));
+            ImGui::TextUnformatted(text);
+            ++line;
+        }
+    }
+
     /* Draws the battery readout and bar. */
     void batterySection(const BatteryInfo& battery, const BatteryTexts& texts,
                         const BatteryLayout& layout)
     {
         // Left column: battery texts.
-        ImGui::SetCursorPos(ImVec2(layout.leftX, layout.leftY));
-        ImGui::TextUnformatted(texts.capacity.c_str());
-        ImGui::TextUnformatted(texts.remaining.c_str());
-        ImGui::TextUnformatted(texts.estimate.c_str());
+        textColumn(layout.leftX, layout.leftY,
+                   { texts.capacity.c_str(), texts.remaining.c_str(), texts.estimate.c_str() });
 
         // Right column: CPU, Wi-Fi and Bluetooth states.
-        ImGui::SetCursorPos(ImVec2(layout.rightX, layout.rightY));
-        ImGui::TextUnformatted(texts.cpu.c_str());
-        ImGui::TextUnformatted(texts.wifi.c_str());
-        ImGui::TextUnformatted(texts.bluetooth.c_str());
+        textColumn(layout.rightX, layout.rightY,
+                   { texts.cpu.c_str(), texts.wifi.c_str(), texts.bluetooth.c_str() });
 
         // Battery bar across the bottom of the panel.
         ImGui::SetCursorPos(ImVec2(layout.leftX, layout.barY));
