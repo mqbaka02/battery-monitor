@@ -68,6 +68,9 @@ namespace {
     constexpr ImU32 COL_RED   = IM_COL32(255, 55, 55, 255);
     constexpr ImU32 COL_WHITE = IM_COL32(255, 255, 255, 255);
 
+    /*Thickness of the Wi-Fi and Bluetooth plot lines, in pixels*/
+    constexpr float RADIO_LINE_THICKNESS = 3.0f;
+
     /*Time interval for logging*/
     constexpr int LOG_EVERY_N_FRAMES = 60;
 
@@ -453,7 +456,7 @@ namespace {
     {
         if (line.lineX.size() >= 2)
         {
-            ImPlot::SetNextLineStyle(color, 2.0f);
+            ImPlot::SetNextLineStyle(color, RADIO_LINE_THICKNESS);
             ImPlot::PlotLine(label, line.lineX.data(), line.lineY.data(),
                              static_cast<int>(line.lineX.size()));
         }

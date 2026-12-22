@@ -155,6 +155,8 @@ int main() {
 	const int firstCpu = cpuUsage.sample();
 	const int firstWifi = readWifiStatus();
 	const int firstBluetooth = readBluetoothStatus();
+	int last_wifi = firstWifi;
+	int last_bluetooth = firstBluetooth;
 
 	// print once at start
 	fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", first.percentage, first.powerState, first.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, firstCpu, firstWifi, firstBluetooth);
@@ -180,14 +182,15 @@ int main() {
 		// the same SDL_GetPowerInfo() call.
 		const BatterySnapshot current = getBatterySnapshot();
 		const bool state_changed = current.powerState != old_power_state;
+		const bool periodic_due = current_time - last_time >= delay_interval;
 
-		if ((current_time - last_time > delay_interval) || state_changed) // Only do this when the elapsed time is greater than delay_interval or the power state changes
+		// Write every 30 s in all power states, and right away when the
+		// power state changes.
+		if (periodic_due || state_changed)
 		{
 			// Update the time
 			time(&rawtime);
 			timeinfo = localtime(&rawtime);
-
-			last_time = current_time;
 
 			// Move to the new date file when the day changes.
 			if (timeinfo->tm_mday != file_day ||
@@ -202,37 +205,44 @@ int main() {
 				if (debug) printf("New day, switching to %s\n", filename);
 			}
 
-			// Record when the battery is not full, or when the state just changed.
-			if (current.powerState != POWER_CHARGED || state_changed)
+			// Wi-Fi and Bluetooth are checked only on the 30 s record.
+			// A record on a power state change keeps the last checked values.
+			// The 30 s timer is not reset by a state change, so the periodic
+			// record and the checks stay on time.
+			if (periodic_due)
 			{
-				const int cpuPercent = cpuUsage.sample();
-				const int wifiStatus = readWifiStatus();
-				const int bluetoothStatus = readBluetoothStatus();
-
-				FILE *recorded_data = fopen(filename, "a");
-				if (recorded_data == NULL) {
-					if (debug) printf("Can't open file in append mode");
-					return -1;
-				}
-
-				// write in the file
-				fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n",
-						current.percentage, current.powerState, current.remainingSeconds,
-						timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec,
-						timeinfo->tm_mday, timeinfo->tm_mon + 1,
-						1900 + timeinfo->tm_year, cpuPercent, wifiStatus, bluetoothStatus);
-				// force the writing immediately by flushing the buffer
-				fflush(recorded_data);
-				fclose(recorded_data);
-
-				// print on the command line for debugging
-				if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, cpuPercent, wifiStatus, bluetoothStatus);
-				// format: percentage, state, remaining, hh, mm, ss, dd, MM, yyyy, cpu percent, wifi, bluetooth
-				// cpu percent is -1 when unknown
-				// wifi is 1 for on, 0 for off, -1 when unknown
-				// bluetooth is 1 for on, 0 for off, -1 when unknown
-				// remaining is in seconds (SDL_GetPowerInfo), -1 when unknown
+				last_time = current_time;
+				last_wifi = readWifiStatus();
+				last_bluetooth = readBluetoothStatus();
 			}
+
+			const int cpuPercent = cpuUsage.sample();
+			const int wifiStatus = last_wifi;
+			const int bluetoothStatus = last_bluetooth;
+
+			FILE *recorded_data = fopen(filename, "a");
+			if (recorded_data == NULL) {
+				if (debug) printf("Can't open file in append mode");
+				return -1;
+			}
+
+			// write in the file
+			fprintf(recorded_data, "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n",
+					current.percentage, current.powerState, current.remainingSeconds,
+					timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec,
+					timeinfo->tm_mday, timeinfo->tm_mon + 1,
+					1900 + timeinfo->tm_year, cpuPercent, wifiStatus, bluetoothStatus);
+			// force the writing immediately by flushing the buffer
+			fflush(recorded_data);
+			fclose(recorded_data);
+
+			// print on the command line for debugging
+			if (debug) printf("%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d\n", current.percentage, current.powerState, current.remainingSeconds, timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec, timeinfo->tm_mday, timeinfo->tm_mon + 1, 1900 + timeinfo->tm_year, cpuPercent, wifiStatus, bluetoothStatus);
+			// format: percentage, state, remaining, hh, mm, ss, dd, MM, yyyy, cpu percent, wifi, bluetooth
+			// cpu percent is -1 when unknown
+			// wifi is 1 for on, 0 for off, -1 when unknown
+			// bluetooth is 1 for on, 0 for off, -1 when unknown
+			// remaining is in seconds (SDL_GetPowerInfo), -1 when unknown
 
 			old_power_state = current.powerState;
 		}
